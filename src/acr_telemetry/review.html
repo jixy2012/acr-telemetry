@@ -84,6 +84,7 @@ h2 { font-size: 15px; margin: 0 0 8px; font-weight: 600; }
   </header>
 
   <section class="panel metrics" id="metrics"></section>
+  <div id="offline" class="note" style="display:none">The review server has stopped, so the video and the buttons can't do anything. Run <code>uv run acr-telemetry review</code> again and reload this page.</div>
   <div id="notes"></div>
 
   <section class="panel">
@@ -119,10 +120,10 @@ h2 { font-size: 15px; margin: 0 0 8px; font-weight: 600; }
         <div class="keys">
           <div><kbd>Space</kbd> play or pause</div>
           <div><kbd>,</kbd> <kbd>.</kbd> one frame back or forward</div>
-          <div><kbd>J</kbd> <kbd>K</kbd> previous or next loss</div>
-          <div><kbd>L</kbd> loop the selected loss</div>
-          <div><kbd>R</kbd> replay it from the lead-in</div>
-          <p>Picking a loss starts the video <span id="leadin"></span> s before it, so you hear the call that set the corner up. Click the traces to jump the video to that spot.</p>
+          <div class="needs-ref"><kbd>J</kbd> <kbd>K</kbd> previous or next loss</div>
+          <div class="needs-ref"><kbd>L</kbd> loop the selected loss</div>
+          <div class="needs-ref"><kbd>R</kbd> replay it from the lead-in</div>
+          <p class="needs-ref">Picking a loss starts the video <span id="leadin"></span> s before it, so you hear the call that set the corner up. Click the traces to jump the video to that spot.</p>
         </div>
       </div>
     </div>
@@ -158,20 +159,22 @@ const sign = (s) => (s > 0 ? "+" : s < 0 ? "−" : "") + Math.abs(s).toFixed(2);
 // The logger's sync pairs, shifted by the calibrated lag: the pairs come from
 // OBS's count of frames already encoded, and the frame being captured at that
 // moment lands lag_s later in the file. See video_lag() in review.py.
+// Runs logged with OBS's start and pause signals carry a live reading in
+// column 2 that needs no lag; older runs use the reported reading in column 1.
 function toVideo(ts) {
-  const sync = D.video.sync;
+  const sync = D.video.sync, c = D.video.column;
   if (!sync.length) return null;
   let p = sync[0];
   for (const q of sync) if (q[0] <= ts) p = q;
-  return Math.max(0, ts - (p[0] - p[1]) + D.video.lag_s);
+  return Math.max(0, ts - (p[0] - p[c]) + D.video.lag_s);
 }
 function fromVideo(v) {
-  const sync = D.video.sync;
+  const sync = D.video.sync, c = D.video.column;
   if (!sync.length) return null;
   const u = v - D.video.lag_s;
   let p = sync[0];
-  for (const q of sync) if (q[1] <= u) p = q;
-  return u + (p[0] - p[1]);
+  for (const q of sync) if (q[c] <= u) p = q;
+  return u + (p[0] - p[c]);
 }
 // Stage time on the target's clock for a drive-clock time.
 const zeroShift = () => {
@@ -182,6 +185,13 @@ const zeroShift = () => {
 function renderSync() {
   const el = $("syncinfo");
   if (!D.video.available) { el.textContent = ""; return; }
+  if (D.video.source === "logger") {
+    const lag = D.video.encoder_lag_s;
+    el.textContent = "synced by the logger" + (lag != null ? ` (encoder lag ${lag.toFixed(2)} s, measured)` : "");
+    el.classList.remove("bad");
+    $("calibrate").textContent = "Check against timer";
+    return;
+  }
   const src = D.video.source === "this run" ? "calibrated on this run"
     : D.video.source ? `borrowed from ${D.video.source}` : "not calibrated";
   el.textContent = `video lag ${D.video.lag_s.toFixed(2)} s, ${src}`;
@@ -204,6 +214,14 @@ async function calibrate() {
   if (hud == null || hud <= 0) { alert("Couldn't read that. Type it as minutes:seconds:thousandths, e.g. 01:26:831."); return; }
   const before = D.video.lag_s;
   const predicted = fromVideo(v.currentTime) - zeroShift();
+  if (D.video.source === "logger") {
+    // A check, not a correction: the logger measured this run's sync itself.
+    const off = predicted - hud;
+    alert(Math.abs(off) <= 0.05
+      ? `The video and the data agree to ${Math.round(Math.abs(off) * 1000)} ms, within a frame or two.`
+      : `The data is ${Math.abs(off).toFixed(2)} s ${off > 0 ? "ahead of" : "behind"} the video at this frame. That's more than the logger's measurement should allow, so please report it.`);
+    return;
+  }
   const lag = before + (predicted - hud);
   if (Math.abs(lag) > 5) { alert(`That would mean the video is ${lag.toFixed(1)} s off, which is more than a calibration should fix. Check the timer reading.`); return; }
   const res = await fetch("/calibration", { method: "POST", headers: { "Content-Type": "application/json" },
@@ -314,11 +332,20 @@ function lossColor(loss) {
   return css("--loss3");
 }
 
+// Controls that only mean something with a comparison run.
+function showComparisonControls(on) {
+  $("loop").style.display = on ? "" : "none";
+  document.querySelectorAll(".needs-ref").forEach((el) => (el.style.display = on ? "" : "none"));
+}
+
 function renderStrip() {
   const strip = $("strip");
   strip.innerHTML = "";
   $("striprange").textContent = `0 → ${fmtKm(lastReached(target))} km from the start line`;
-  if (!segs.length) { strip.innerHTML = `<div style="background:var(--line);cursor:default"></div>`; return; }
+  if (!segs.length) {
+    strip.innerHTML = `<div style="background:var(--line);cursor:default;display:flex;align-items:center;justify-content:center;color:var(--muted);font-size:12px">${ref ? "no blocks to compare" : "needs a clean run of this stage to compare with"}</div>`;
+    return;
+  }
   segs.forEach((s, i) => {
     const el = document.createElement("div");
     el.style.background = lossColor(s.loss);
@@ -577,6 +604,7 @@ function pickRef(id) {
   ref = D.runs.find((r) => r.id === id) || null;
   computeSegments();
   renderMetrics(); renderStrip(); renderLosses();
+  showComparisonControls(!!ref);
   if (ranked.length) { selected = ranked[0]; const s = segs[selected];
     windowM = [Math.max(0, s.a - CONTEXT_M), s.b + CONTEXT_M]; }
   else { selected = -1; windowM = [0, Math.min(lastReached(target), 1000)]; }
@@ -592,6 +620,7 @@ function setupRefs() {
   sel.innerHTML = pool.length
     ? pool.map((r, i) => `<option value="${r.id}">${i === 0 ? "fastest: " : ""}${r.label} · ${fmtT(r.finish_t ?? r.official_t)}</option>`).join("")
     : `<option value="">no clean run to compare with</option>`;
+  sel.disabled = !pool.length;
   sel.onchange = () => pickRef(sel.value);
   pickRef(pool.length ? pool[0].id : "");
 }
@@ -601,7 +630,8 @@ function setupVideo() {
   if (D.video.available) {
     box.innerHTML = `<video src="/video" preload="auto" controls playsinline></video>`;
     const v = video();
-    v.addEventListener("error", () => {
+    v.addEventListener("error", async () => {
+      if (!(await alive())) return;
       box.innerHTML = `<div class="novideo">The browser could not play this video. Chrome and Edge play OBS's default H.264 MP4. If OBS records HEVC or AV1, switch its encoder to H.264 (x264 or NVENC H.264).</div>`;
     });
   } else {
@@ -632,12 +662,22 @@ function setupInput() {
     else if (e.key === "." && v) { v.pause(); v.currentTime += FRAME_S; }
     else if (e.key === "j" || e.key === "J") stepLoss(-1);
     else if (e.key === "k" || e.key === "K") stepLoss(1);
-    else if (e.key === "l" || e.key === "L") $("loop").click();
+    else if ((e.key === "l" || e.key === "L") && ref) $("loop").click();
     else if ((e.key === "r" || e.key === "R") && selected >= 0) { seekToM(segs[selected].a, LEAD_IN_S); if (v) v.play(); }
   });
   window.addEventListener("resize", draw);
   matchMedia("(prefers-color-scheme: dark)").addEventListener("change", () => { renderStrip(); markSelection(); draw(); });
 }
+
+// The page outlives the server it came from. Say so, rather than leave
+// buttons that silently do nothing.
+async function alive() {
+  let ok = false;
+  try { ok = (await fetch("/ping", { cache: "no-store" })).ok; } catch (e) { ok = false; }
+  $("offline").style.display = ok ? "none" : "";
+  return ok;
+}
+setInterval(alive, 5000);
 
 fetch("/data.json").then((r) => r.json()).then((data) => {
   D = data;
@@ -649,7 +689,7 @@ fetch("/data.json").then((r) => r.json()).then((data) => {
   setupInput();
   if (selected >= 0) seekToM(segs[selected].a, LEAD_IN_S);
   requestAnimationFrame(tick);
-});
+}).catch(() => alive());
 </script>
 </body>
 </html>

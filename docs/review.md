@@ -56,17 +56,21 @@ compared at the same piece of road, never at the same moment.
 
 ## Calibrating the video
 
-The logger's sync pairs trail the picture by a constant lag, about a second
-with the OBS settings this was built on. See [Video](video.md#the-sync-in-the-json).
-The game's stage timer, top left of every frame, is the fix:
+Runs logged from now on need no calibration. The logger measures where the
+video is on every run, from OBS's own start and pause signals. See
+[Video](video.md#the-sync-in-the-json). The page shows "synced by the logger"
+and the encoder lag it measured on that run.
+
+Older runs only have OBS's reported times, which trail the picture by the
+encoder's lag, about a second with the settings this was built on. For those,
+the game's stage timer, top left of every frame, is the fix:
 
 1. Pause on any frame where the car is moving.
 2. Click **Calibrate** and type the timer you see, for example `01:26:831`.
 
 The page works out the lag and saves it in `runs/<run>.review.json`, beside
-the run, never in its `.json`. A run with no calibration of its own borrows the
-most recent one, since the lag comes from the encoder settings. Calibrate
-again after changing OBS's encoder or output settings.
+the run, never in its `.json`. An older run with no calibration of its own
+borrows the most recent one.
 
 Measured on two runs: one timer reading put every other point within 15–31 ms,
 which is one or two frames. The lag measured on one run put a different run

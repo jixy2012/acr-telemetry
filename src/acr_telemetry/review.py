@@ -276,22 +276,32 @@ def video_lag(target_csv: Path, runs_dir: Path) -> dict:
     every frame, the gap was 1.006-1.037 s at four points across one run: no
     drift, one constant lag for an encoder setup.
 
-    So the lag is calibrated, not assumed. The page lets you read the timer off
+    Runs logged since the logger reads OBS's own start and pause signals carry
+    a live reading beside the reported one, and need nothing from here. For
+    older runs the lag is calibrated, not assumed. The page lets you read the timer off
     any paused frame, and the result is saved in this run's sidecar. A run with
     no calibration of its own borrows the most recent one, and says so, since
     the lag belongs to the OBS settings rather than to a run.
     """
+    meta = json.loads(target_csv.with_suffix(".json").read_text())
+    sync = (meta.get("video") or {}).get("sync") or []
+    if sync and all(len(p) > 2 and p[2] is not None for p in sync):
+        # Logged since the logger started reading OBS's own start and pause
+        # signals: the live reading needs no correction, and the reported one
+        # is only kept to show what the lag was.
+        return {"lag_s": 0.0, "source": "logger", "column": 2,
+                "encoder_lag_s": (meta.get("video") or {}).get("encoder_lag_s")}
     own = sidecar(target_csv)
     if own.exists():
         lag = json.loads(own.read_text()).get("video_lag_s")
         if lag is not None:
-            return {"lag_s": lag, "source": "this run"}
+            return {"lag_s": lag, "source": "this run", "column": 1}
     others = sorted(runs_dir.glob("*" + REVIEW_SUFFIX), key=lambda p: p.stat().st_mtime)
     for path in reversed(others):
         lag = json.loads(path.read_text()).get("video_lag_s")
         if lag is not None:
-            return {"lag_s": lag, "source": path.name[:16].replace("T", " ")}
-    return {"lag_s": 0.0, "source": None}
+            return {"lag_s": lag, "source": path.name[:16].replace("T", " "), "column": 1}
+    return {"lag_s": 0.0, "source": None, "column": 1}
 
 
 def save_lag(target_csv: Path, lag_s: float, hud_s: float, video_s: float) -> None:
@@ -385,6 +395,8 @@ def serve(data: dict, target_csv: Path, port: int = 0, open_browser: bool = True
             try:
                 if route == "/":
                     self._send(200, "text/html; charset=utf-8", page)
+                elif route == "/ping":
+                    self._send(200, "text/plain", b"ok")
                 elif route == "/data.json":
                     # Read the lag fresh, so a calibration saved from the page
                     # survives a reload.

@@ -12,11 +12,23 @@ Two design rules carry over from the recorder:
   until the next run. Nothing in this module may raise into the capture loop.
 - **Measure the sync, never assume it.** OBS takes a variable moment to start
   encoding, and the run's clock stops while the game is paused while the video
-  does not stop instantly. So the offset is not computed from timestamps; it is
-  sampled: ask OBS how long the file is, note the run clock at that instant,
-  and store the pair. A run gets a fresh pair after every start and resume, and
-  one every `SYNC_EVERY_S` while driving, so a reader can see any drift rather
-  than inherit it.
+  does not stop instantly. So the offset is sampled, not assumed: a run gets a
+  pair after every start and resume, and one every `SYNC_EVERY_S` while
+  driving, so a reader can see any drift rather than inherit it.
+
+Each pair holds two independent readings of where the video is:
+
+- **reported**: OBS's own ``outputDuration``. It counts only frames already
+  encoded and written, so it trails the picture by however many frames are in
+  the encoder. Read against the game's stage timer in the frame, that was a
+  steady 1.006-1.037 s on one run.
+- **live**: the time since OBS signalled that recording started, minus the time
+  it signalled it was paused. OBS stamps those signals itself, the logger reads
+  them the moment they arrive, and the encoder's backlog does not enter into
+  it.
+
+Their difference is the encoder lag on that run, measured rather than assumed,
+so if it ever changes between runs or within one, the data shows it.
 
 Stdlib only, like the rest of the capture path: a dependency that fails to
 import must not be able to stop the logger.
@@ -29,6 +41,7 @@ import hashlib
 import json
 import os
 import queue
+import select
 import socket
 import struct
 import threading
@@ -41,6 +54,11 @@ from typing import Callable
 # would be meaningless.
 FIRST_SYNC_AFTER_S = 1.0
 SYNC_EVERY_S = 30.0
+# How long to wait for OBS to signal that a start, pause or resume took effect.
+# It normally arrives within a frame or two of the request.
+SIGNAL_TIMEOUT_S = 3.0
+# obs-websocket's Outputs event category, which carries RecordStateChanged.
+_OUTPUT_EVENTS = 1 << 6
 # Generous, because nothing waits on it but the worker thread: StopRecord does
 # not answer until OBS has finalised the file, which can take seconds.
 IO_TIMEOUT_S = 10.0
@@ -53,9 +71,11 @@ class ObsError(Exception):
 class ObsClient:
     """The smallest obs-websocket v5 client that does the job.
 
-    No event subscription, so the only messages that arrive are responses to
-    our own requests (plus WebSocket pings). Each request blocks for one round
-    trip on localhost, typically a millisecond or two.
+    Subscribes to output events only, for RecordStateChanged. Events are kept
+    with the moment they were read, and :meth:`wait_event` is called straight
+    after the request that causes one, while the client is actively reading,
+    so that moment is when it arrived. Each request blocks for one round trip
+    on localhost, typically a millisecond or two.
     """
 
     def __init__(self, host: str, port: int, password: str | None,
@@ -65,6 +85,8 @@ class ObsClient:
         self._sock: socket.socket | None = None
         self._buf = b""
         self._next_id = 0
+        # (perf_counter when read, eventType, eventData)
+        self.events: list[tuple[float, str, dict]] = []
 
     # ---- connection ---------------------------------------------------------
     def connect(self) -> None:
@@ -83,7 +105,7 @@ class ObsClient:
         hello = self._recv_json()
         if hello.get("op") != 0:
             raise ObsError(f"expected Hello from OBS, got op {hello.get('op')}")
-        identify = {"rpcVersion": 1, "eventSubscriptions": 0}
+        identify = {"rpcVersion": 1, "eventSubscriptions": _OUTPUT_EVENTS}
         auth = hello["d"].get("authentication")
         if auth:
             if not self.password:
@@ -133,6 +155,7 @@ class ObsClient:
             reply = self._recv_json()
             if reply.get("op") == 7 and reply["d"].get("requestId") == rid:
                 break
+            self._keep_event(reply)
         done = time.perf_counter()
         status = reply["d"]["requestStatus"]
         if not status.get("result"):
@@ -140,6 +163,42 @@ class ObsClient:
                 f"{kind} failed: {status.get('comment') or 'code ' + str(status.get('code'))}"
             )
         return reply["d"].get("responseData") or {}, (sent + done) / 2
+
+    def _keep_event(self, message: dict) -> None:
+        if message.get("op") == 5:
+            d = message["d"]
+            self.events.append((time.perf_counter(), d.get("eventType"), d.get("eventData") or {}))
+
+    def wait_record_state(self, state: str, timeout: float) -> float | None:
+        """perf_counter at which OBS's RecordStateChanged to ``state`` arrived,
+        or None if it did not within ``timeout``.
+
+        ``state`` is the suffix of obs-websocket's outputState, e.g. "STARTED".
+        """
+        want = f"OBS_WEBSOCKET_OUTPUT_{state}"
+
+        def found() -> float | None:
+            for i, (at, kind, data) in enumerate(self.events):
+                if kind == "RecordStateChanged" and data.get("outputState") == want:
+                    del self.events[: i + 1]
+                    return at
+            return None
+
+        deadline = time.perf_counter() + timeout
+        hit = found()
+        while hit is None:
+            left = deadline - time.perf_counter()
+            if left <= 0:
+                return None
+            # Wait for data with select rather than a socket timeout, so a
+            # timeout can never land halfway through reading a frame.
+            if not self._buf:
+                readable, _, _ = select.select([self._sock], [], [], left)
+                if not readable:
+                    return None
+            self._keep_event(self._recv_json())
+            hit = found()
+        return hit
 
     # ---- WebSocket framing (RFC 6455, client side) --------------------------
     def _handshake(self) -> None:
@@ -260,6 +319,12 @@ class RunVideo:
         self._error: str | None = None
         self._due: float | None = None
         self._active = False
+        # perf_counter of OBS's "recording started" signal, the running total
+        # of time it signalled paused, and when the current pause began. None
+        # for _started means the live reading is unavailable for this run.
+        self._started: float | None = None
+        self._paused_total = 0.0
+        self._paused_at: float | None = None
         # (t_s, perf_counter) from the capture loop's latest live tick, or
         # None while the run clock is stopped. Replaced whole, never mutated,
         # so the worker always reads a consistent pair.
@@ -298,13 +363,23 @@ class RunVideo:
             # Absolute path as OBS reported it. None until the recording is
             # stopped, which is when OBS finalises the file.
             "file": self._file,
-            # [run t_s, video seconds] pairs. Between two pairs, video time is
-            # t_s - (pair t_s - pair video_s) of the latest pair at or before
-            # t_s; a new pair is taken after every resume, which is the only
-            # moment the two clocks step relative to each other.
+            # [run t_s, reported video s, live video s] triples, live being
+            # None when OBS did not signal a start or pause in time. Between
+            # two pairs, video time is t_s - (pair t_s - pair video_s) of the
+            # latest pair at or before t_s; a new pair is taken after every
+            # resume, the only moment the two clocks step relative to each
+            # other. docs/video.md says which reading to use and why.
             "sync": list(self._sync),
+            # How far the reported reading trails the live one: the encoder's
+            # backlog on this run. Median over the pairs; the pairs have the
+            # rest.
+            "encoder_lag_s": self._lag(),
             "error": self._error,
         }
+
+    def _lag(self) -> float | None:
+        gaps = sorted(p[2] - p[1] for p in self._sync if len(p) > 2 and p[2] is not None)
+        return round(gaps[len(gaps) // 2], 3) if gaps else None
 
     # ---- worker -------------------------------------------------------------
     def _work(self) -> None:
@@ -323,9 +398,14 @@ class RunVideo:
             elif cmd == "pause":
                 if self._call("PauseRecord"):
                     self._due = None
+                    self._paused_at = self._signal("PAUSED")
             elif cmd == "resume":
                 if self._call("ResumeRecord"):
                     self._due = time.perf_counter() + FIRST_SYNC_AFTER_S
+                    resumed = self._signal("RESUMED")
+                    if resumed is not None and self._paused_at is not None:
+                        self._paused_total += resumed - self._paused_at
+                    self._paused_at = None
             elif cmd == "stop":
                 self._stop()
                 if self.on_saved is not None:
@@ -348,12 +428,17 @@ class RunVideo:
                 self._fail("OBS was already recording, so it was left alone")
                 return
             client.request("StartRecord")
+            started = client.wait_record_state("STARTED", SIGNAL_TIMEOUT_S)
         except ObsError as exc:
             self._fail(str(exc))
             return
         self._client, self._active = client, True
+        self._started = started
         self._due = time.perf_counter() + FIRST_SYNC_AFTER_S
         self.say("● OBS recording")
+        if started is None:
+            self.say("WARNING — OBS did not signal the recording start; this run "
+                     "only gets OBS's reported times, which trail the picture")
 
     def _take_sync(self) -> None:
         if not self._active:
@@ -376,7 +461,10 @@ class RunVideo:
             and duration_ms > 0
         ):
             run_t = anchor[0] + (at - anchor[1])
-            self._sync.append([round(run_t, 3), round(duration_ms / 1000.0, 3)])
+            live = None
+            if self._started is not None:
+                live = round(at - self._started - self._paused_total, 3)
+            self._sync.append([round(run_t, 3), round(duration_ms / 1000.0, 3), live])
             self._due = time.perf_counter() + SYNC_EVERY_S
         else:
             self._due = time.perf_counter() + FIRST_SYNC_AFTER_S
@@ -392,7 +480,24 @@ class RunVideo:
             return
         self._client.close()
         self._client, self._active, self._due = None, False, None
-        self.say(f"■ OBS saved  {self._file}")
+        lag = self._lag()
+        note = f"  (encoder lag {lag:.2f} s, measured)" if lag is not None else ""
+        self.say(f"■ OBS saved  {self._file}{note}")
+
+    def _signal(self, state: str) -> float | None:
+        """When OBS signalled a pause or resume. A missed one ends the live
+        reading for the rest of the run, since every later live value depends
+        on the paused total being right."""
+        try:
+            at = self._client.wait_record_state(state, SIGNAL_TIMEOUT_S)
+        except ObsError as exc:
+            self._fail(str(exc))
+            return None
+        if at is None and self._started is not None:
+            self._started = None
+            self.say(f"WARNING — OBS did not signal {state.lower()}; the rest of "
+                     "this run only gets OBS's reported times")
+        return at
 
     def _call(self, kind: str) -> bool:
         if not self._active:

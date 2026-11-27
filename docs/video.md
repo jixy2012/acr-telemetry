@@ -61,36 +61,48 @@ started.
 
 ```json
 "video": {
-  "file": "C:/Users/you/Videos/2026-11-24 20-31-07.mkv",
-  "sync": [[1.512, 0.917], [31.520, 30.925], [62.004, 61.409]],
+  "file": "C:/Users/you/Videos/2026-11-24 20-31-07.mp4",
+  "sync": [[2.649, 0.833, 1.871], [7.899, 6.883, 7.902], [37.901, 36.866, 37.904]],
+  "encoder_lag_s": 1.019,
   "error": null
 }
 ```
 
-`sync` is a list of `[t_s, video_s]` pairs: at run time `t_s`, the video was at
-`video_s` seconds. To find the video time of any sample, take the latest pair
-whose `t_s` is at or before it:
+`sync` is a list of `[t_s, reported_s, live_s]`: at run time `t_s`, two
+independent readings of where the video was. To find the video time of any
+sample, take the latest pair whose `t_s` is at or before it:
 
 ```
-video_s = sample_t_s - (pair_t_s - pair_video_s)
+video_s = sample_t_s - (pair_t_s - pair_live_s)
 ```
 
-The pairs are measured, not computed from timestamps. The logger asks OBS how
-long the file is (`GetRecordStatus`) and notes the run clock at the midpoint of
-that round trip. The first pair is taken a second after the recording starts,
-because the encoder needs a moment to produce anything. After that a pair is
-taken every 30 s while driving, so any drift between the two clocks is visible
-in the data instead of silently built in.
+The two readings:
 
-**The pairs trail the picture by a constant lag.** OBS's duration counts only
-frames it has already encoded and written. The frame being captured at that
-instant is still in the encoder, so it lands later in the file than the pair
-says. Checked against the game's own stage timer, which is in every frame: on
-one run the gap was 1.006, 1.019, 1.022 and 1.037 s at four points spread
-over four minutes. So the pairs don't drift relative to each other, but every
-one of them is about a second early. The lag belongs to the OBS encoder
-settings rather than to a run, so `review` calibrates it once against the
-on-screen timer and reuses it. See [Review](review.md#calibrating-the-video).
+- **`live_s`** is the time since OBS signalled that recording started, minus
+  the time it signalled it was paused. The logger subscribes to OBS's
+  `RecordStateChanged` events and stamps each one the moment it arrives. This
+  is the one to use.
+- **`reported_s`** is OBS's own `outputDuration`. It counts only frames OBS has
+  already encoded and written, so it trails the picture by whatever is still
+  in the encoder. Checked against the game's stage timer, which is in every
+  frame, that was 1.006, 1.019, 1.022 and 1.037 s at four points over one run.
+
+Their difference is `encoder_lag_s`, measured on every run rather than assumed
+to stay the same. If it changes between runs, or between pairs of one run, the
+data shows it.
+
+`live_s` is `null` when OBS didn't signal a start or a pause within 3 s. The
+logger says so at the time, and the rest of that run has only the reported
+reading.
+
+Runs logged before `live_s` existed (`schema_version` 4) have `[t_s,
+reported_s]` pairs. `review` corrects those with a lag calibrated once against
+the on-screen timer. See [Review](review.md#calibrating-the-video).
+
+The pairs are measured, not computed from timestamps. Each notes the run clock
+at the midpoint of a `GetRecordStatus` round trip. The first is taken a second
+after the recording starts, then one every 30 s while driving, so any drift
+between the two clocks is visible in the data instead of silently built in.
 
 A pause is the one moment the two clocks step relative to each other: the run
 clock stops the instant physics goes dark, but the video keeps running until

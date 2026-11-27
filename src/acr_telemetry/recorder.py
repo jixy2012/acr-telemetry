@@ -417,7 +417,7 @@ class Recorder:
             # None when OBS was not asked for; otherwise present even when the
             # recording failed, with the reason, so a missing video is explained.
             "video": self._video.meta() if self._video is not None else None,
-            "schema_version": 4,
+            "schema_version": 5,
         }
         self._path.with_suffix(".json").write_text(
             json.dumps(meta, indent=2), encoding="utf-8"

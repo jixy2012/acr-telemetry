@@ -16,7 +16,7 @@
       coasting, lifts, oversteer, extra steering), notes saved per loss, and
       repeat leaks marked across all runs of a stage.
 - [ ] Review stage 3: progress across sessions, leak by leak.
-- [ ] Logger: measure the OBS lag at record time instead of calibrating it
-      afterwards.
+- [x] Logger: measure where the video is from OBS's own start and pause
+      signals, so new runs need no calibration.
 - [ ] Derived channels: coast time while yaw is stable, steering corrections
       with stage geometry removed, understeer/oversteer balance.
