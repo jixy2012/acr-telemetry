@@ -145,11 +145,11 @@ Greece New Loutraki — Skoda Fabia RS Rally2
   lap  2  2026-08-15T22-57-49   215.92 s     224 ->   5378 m  clean
           2026-08-15T23-43-35   336.63 s     224 ->   5378 m  limp
           2026-08-18T22-33-03    18.08 s     224 ->    769 m  aborted
-          2026-08-18T22-33-41   197.19 s     758 ->   5379 m  partial
-  lap  3  2026-08-18T22-37-53   209.77 s     224 ->   5378 m  clean
-  (6 excluded, 7 kept)
+  lap  3  2026-08-18T22-33-41   214.96 s     224 ->   5379 m  clean
+  lap  4  2026-08-18T22-37-53   209.77 s     224 ->   5378 m  clean
+  (5 excluded, 8 kept)
   finish at 5,165 m — trimmed the roll-out to the stop control (mean lap 213.1s -> 197.8s)
-  -> ...\Greece-New-Loutraki_Skoda-Fabia-RS-Rally2.ld  (27.7 MB, 7 laps)
+  -> ...\Greece-New-Loutraki_Skoda-Fabia-RS-Rally2.ld  (34.8 MB, 8 laps)
 ```
 
 The `lap N` column is the lap number i2 will show. It is assigned in file order
