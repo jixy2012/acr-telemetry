@@ -1,17 +1,19 @@
 # acr-telemetry
 
-Full-rate telemetry capture for **Assetto Corsa Rally**, and a MoTeC i2 export.
+Full-rate telemetry capture for **Assetto Corsa Rally**, a MoTeC i2 export, and a
+review page that puts each run's video beside its data.
 
 The game's shared memory is overwritten ~330 times a second. Every run you drive
 without a logger attached is gone permanently. This records them.
 
-It is deliberately dumb. It captures and it does not analyse. See
+The logger is deliberately dumb. It captures and it does not analyse. See
 [Design rules](#design-rules).
 
 ```bash
 uv run acr-telemetry status   # what is the game publishing right now?
 uv run acr-telemetry log      # record runs until Ctrl+C
 uv run acr-telemetry export   # write MoTeC .ld logs from what you recorded
+uv run acr-telemetry review   # a run's video beside its data, in the browser
 ```
 
 ## Setup
@@ -111,6 +113,19 @@ stops it when the run is saved. The run's `.json` gets the video's path and the
 measured mapping from `t_s` to video time. If OBS is not running, the run is
 captured as usual and the `.json` says why there is no video. See
 [Video](docs/video.md).
+
+## Review a run
+
+```bash
+uv run acr-telemetry review
+```
+
+Opens the newest run with a video in your browser. The video sits beside the
+run's speed, pedals and steering, compared with your fastest other run of the
+stage at the same piece of road. A strip shows where the time went, block by
+block. Picking a loss starts the video just before it, so you hear the call
+and see what you did with it. See [Review](docs/review.md), including the
+one-time step that lines the video up exactly.
 
 ## Export to .ld
 
@@ -247,6 +262,8 @@ cannot re-collect. See [docs/adding-a-channel.md](docs/adding-a-channel.md).
   segments, sample rate, and the quirks of this particular shim.
 - [The raw layer](docs/raw-layer.md). What the `.raw` archive holds and why.
 - [Video](docs/video.md). Recording each run with OBS, and reading the sync.
+- [Review](docs/review.md). The review page, what it measures, and
+  calibrating the video.
 - [MoTeC i2 channels](docs/i2-channels.md). Everything in the `.ld`.
 - [Finding the finish](docs/finish-detection.md) and
   [Circuits](docs/circuits.md). The two derivations the export depends on.

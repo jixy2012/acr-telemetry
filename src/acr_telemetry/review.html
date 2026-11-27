@@ -1,0 +1,655 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Run review</title>
+<style>
+:root {
+  --bg: #f6f5f1; --panel: #ffffff; --ink: #1f1e1c; --muted: #6b6a65; --faint: #a5a39b;
+  --line: rgba(0,0,0,.10); --line-strong: rgba(0,0,0,.22);
+  --you: #2f7fd6; --ref: #9b9a93; --gas: #4f9a2a; --brake: #d64545;
+  --gain: #cfe9dc; --loss1: #f7dfb0; --loss2: #f1a77d; --loss3: #d9453f;
+  --accent: #2f7fd6; --warn-bg: #fbf0d9; --warn-ink: #7a4b07;
+}
+@media (prefers-color-scheme: dark) {
+  :root {
+    --bg: #1b1b1a; --panel: #252523; --ink: #ecebe6; --muted: #a3a29c; --faint: #6e6d68;
+    --line: rgba(255,255,255,.10); --line-strong: rgba(255,255,255,.24);
+    --you: #6aa9ee; --ref: #8a8983; --gas: #7cc04f; --brake: #f06b6b;
+    --gain: #24493a; --loss1: #5c4515; --loss2: #8a4a26; --loss3: #c8403b;
+    --accent: #6aa9ee; --warn-bg: #3d3115; --warn-ink: #f3cf86;
+  }
+}
+* { box-sizing: border-box; }
+body { margin: 0; background: var(--bg); color: var(--ink);
+  font: 14px/1.45 system-ui, -apple-system, "Segoe UI", sans-serif; }
+main { max-width: 1500px; margin: 0 auto; padding: 16px; display: grid; gap: 12px; }
+.panel { background: var(--panel); border: 1px solid var(--line); border-radius: 10px; padding: 12px 14px; }
+header { display: flex; flex-wrap: wrap; gap: 8px 20px; align-items: baseline; justify-content: space-between; }
+h1 { font-size: 18px; font-weight: 600; margin: 0; }
+.sub { color: var(--muted); }
+select, button { font: inherit; color: var(--ink); background: var(--panel);
+  border: 1px solid var(--line-strong); border-radius: 6px; padding: 4px 8px; cursor: pointer; }
+button:hover { border-color: var(--ink); }
+button.on { background: var(--accent); border-color: var(--accent); color: #fff; }
+.metrics { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 10px; }
+.metric .k { color: var(--muted); font-size: 12px; }
+.metric .v { font-size: 20px; font-weight: 600; font-variant-numeric: tabular-nums; }
+.bad { color: var(--brake); } .good { color: var(--gas); }
+.note { background: var(--warn-bg); color: var(--warn-ink); border-radius: 8px; padding: 8px 12px; }
+.strip-head { display: flex; justify-content: space-between; color: var(--muted); font-size: 12px; margin-bottom: 6px; }
+#strip { display: flex; gap: 2px; height: 28px; }
+#strip div { flex: 1; border-radius: 2px; cursor: pointer; position: relative; }
+#strip div.sel { outline: 2px solid var(--ink); outline-offset: 1px; z-index: 1; }
+#strip div.here::after { content: ""; position: absolute; left: 50%; bottom: -6px; width: 6px; height: 6px;
+  margin-left: -3px; border-radius: 50%; background: var(--you); }
+.legend { display: flex; gap: 14px; flex-wrap: wrap; color: var(--muted); font-size: 12px; margin-top: 10px; }
+.legend i { display: inline-block; width: 12px; height: 12px; border-radius: 2px; vertical-align: -2px; margin-right: 4px; }
+.work { display: grid; grid-template-columns: minmax(0, 1.25fr) minmax(0, 1fr); gap: 12px; align-items: start; }
+@media (max-width: 1000px) { .work { grid-template-columns: minmax(0, 1fr); } }
+video { width: 100%; border-radius: 6px; background: #000; display: block; aspect-ratio: 16 / 9; }
+.novideo { aspect-ratio: 16 / 9; border-radius: 6px; background: var(--bg); display: flex;
+  align-items: center; justify-content: center; text-align: center; color: var(--muted); padding: 20px; }
+.controls { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; margin-top: 8px; }
+.controls .sp { flex: 1; }
+.readout { font-variant-numeric: tabular-nums; color: var(--muted); }
+.lower { display: grid; grid-template-columns: 220px minmax(0, 1fr); gap: 12px; margin-top: 10px; }
+@media (max-width: 600px) { .lower { grid-template-columns: minmax(0, 1fr); } }
+canvas { width: 100%; display: block; }
+#map { height: 200px; border: 1px solid var(--line); border-radius: 6px; }
+.keys { color: var(--muted); font-size: 12px; }
+.keys kbd { font: 11px ui-monospace, monospace; border: 1px solid var(--line-strong); border-radius: 4px; padding: 0 4px; }
+#traces { height: 520px; cursor: crosshair; }
+.trace-head { display: flex; justify-content: space-between; color: var(--muted); font-size: 12px; margin-bottom: 4px; }
+.losses { display: grid; gap: 6px; }
+.loss { display: grid; grid-template-columns: 36px 120px 80px minmax(0, 1fr); gap: 10px; align-items: baseline;
+  padding: 8px 10px; border: 1px solid var(--line); border-radius: 8px; cursor: pointer; }
+.loss:hover { border-color: var(--line-strong); }
+.loss.sel { border: 2px solid var(--accent); padding: 7px 9px; }
+.loss .n { color: var(--muted); }
+.loss .t { font-weight: 600; font-variant-numeric: tabular-nums; }
+.loss .f { color: var(--muted); }
+h2 { font-size: 15px; margin: 0 0 8px; font-weight: 600; }
+</style>
+</head>
+<body>
+<main>
+  <header class="panel">
+    <div>
+      <h1 id="title">Loading…</h1>
+      <div class="sub" id="subtitle"></div>
+    </div>
+    <label class="sub">Compare with <select id="ref"></select></label>
+  </header>
+
+  <section class="panel metrics" id="metrics"></section>
+  <div id="notes"></div>
+
+  <section class="panel">
+    <div class="strip-head"><span>Time lost per <span id="seglen"></span> m against the comparison run. Click a block to go there.</span><span id="striprange"></span></div>
+    <div id="strip"></div>
+    <div class="legend">
+      <span><i style="background:var(--gain)"></i>faster</span>
+      <span><i style="background:var(--loss1)"></i>up to 0.2 s lost</span>
+      <span><i style="background:var(--loss2)"></i>0.2–0.5 s</span>
+      <span><i style="background:var(--loss3)"></i>over 0.5 s</span>
+      <span><i style="background:var(--you);border-radius:50%"></i>where the video is</span>
+    </div>
+  </section>
+
+  <section class="work">
+    <div class="panel">
+      <div id="videobox"></div>
+      <div class="controls">
+        <button id="play">Play</button>
+        <button data-rate="1" class="on">1×</button>
+        <button data-rate="0.5">0.5×</button>
+        <button data-rate="0.25">0.25×</button>
+        <button id="loop" title="Loop the selected loss (L)">Loop loss</button>
+        <span class="sp"></span>
+        <span class="readout" id="readout"></span>
+      </div>
+      <div class="controls">
+        <span class="readout" id="syncinfo"></span>
+        <button id="calibrate" title="Line the video up with the game's stage timer">Calibrate</button>
+      </div>
+      <div class="lower">
+        <canvas id="map"></canvas>
+        <div class="keys">
+          <div><kbd>Space</kbd> play or pause</div>
+          <div><kbd>,</kbd> <kbd>.</kbd> one frame back or forward</div>
+          <div><kbd>J</kbd> <kbd>K</kbd> previous or next loss</div>
+          <div><kbd>L</kbd> loop the selected loss</div>
+          <div><kbd>R</kbd> replay it from the lead-in</div>
+          <p>Picking a loss starts the video <span id="leadin"></span> s before it, so you hear the call that set the corner up. Click the traces to jump the video to that spot.</p>
+        </div>
+      </div>
+    </div>
+    <div class="panel">
+      <div class="trace-head"><span id="window"></span><span><span style="color:var(--you)">━ this run</span> &nbsp; <span style="color:var(--ref)">━ comparison</span></span></div>
+      <canvas id="traces"></canvas>
+    </div>
+  </section>
+
+  <section class="panel">
+    <h2>Biggest losses</h2>
+    <div class="losses" id="losses"></div>
+  </section>
+</main>
+
+<script>
+"use strict";
+const LEAD_IN_S = 5, LEAD_OUT_S = 1.5, CONTEXT_M = 200, TOP_N = 8, FRAME_S = 1 / 30;
+let D, target, ref = null, segs = [], ranked = [], selected = -1, loop = false;
+let cursorM = 0, windowM = [0, 1];
+const $ = (id) => document.getElementById(id);
+const css = (name) => getComputedStyle(document.documentElement).getPropertyValue(name).trim();
+
+const fmtT = (s) => {
+  if (s == null) return "–";
+  const m = Math.floor(s / 60);
+  return `${m}:${(s - m * 60).toFixed(2).padStart(5, "0")}`;
+};
+const fmtKm = (m) => (m / 1000).toFixed(2);
+const sign = (s) => (s > 0 ? "+" : s < 0 ? "−" : "") + Math.abs(s).toFixed(2);
+
+// ---- video time <-> run time ---------------------------------------------------
+// The logger's sync pairs, shifted by the calibrated lag: the pairs come from
+// OBS's count of frames already encoded, and the frame being captured at that
+// moment lands lag_s later in the file. See video_lag() in review.py.
+function toVideo(ts) {
+  const sync = D.video.sync;
+  if (!sync.length) return null;
+  let p = sync[0];
+  for (const q of sync) if (q[0] <= ts) p = q;
+  return Math.max(0, ts - (p[0] - p[1]) + D.video.lag_s);
+}
+function fromVideo(v) {
+  const sync = D.video.sync;
+  if (!sync.length) return null;
+  const u = v - D.video.lag_s;
+  let p = sync[0];
+  for (const q of sync) if (q[1] <= u) p = q;
+  return u + (p[0] - p[1]);
+}
+// Stage time on the target's clock for a drive-clock time.
+const zeroShift = () => {
+  const g = target.grid, i = g.ts.findIndex((x) => x != null);
+  return g.ts[i] - g.t[i];
+};
+
+function renderSync() {
+  const el = $("syncinfo");
+  if (!D.video.available) { el.textContent = ""; return; }
+  const src = D.video.source === "this run" ? "calibrated on this run"
+    : D.video.source ? `borrowed from ${D.video.source}` : "not calibrated";
+  el.textContent = `video lag ${D.video.lag_s.toFixed(2)} s, ${src}`;
+  el.classList.toggle("bad", !D.video.source);
+}
+
+function parseTimer(text) {
+  const m = text.trim().match(/^(?:(\d+)[:.])?(\d{1,2})[.:](\d{1,3})$/);
+  if (!m) return null;
+  return (+(m[1] || 0)) * 60 + +m[2] + +(m[3].padEnd(3, "0")) / 1000;
+}
+
+async function calibrate() {
+  const v = video();
+  if (!v) return;
+  v.pause();
+  const answer = prompt("Pause on a frame where the car is moving, then type the stage timer shown in the top left of the video, e.g. 01:26:831 or 1:26.831");
+  if (answer == null) return;
+  const hud = parseTimer(answer.replace(/^0+(?=\d)/, ""));
+  if (hud == null || hud <= 0) { alert("Couldn't read that. Type it as minutes:seconds:thousandths, e.g. 01:26:831."); return; }
+  const before = D.video.lag_s;
+  const predicted = fromVideo(v.currentTime) - zeroShift();
+  const lag = before + (predicted - hud);
+  if (Math.abs(lag) > 5) { alert(`That would mean the video is ${lag.toFixed(1)} s off, which is more than a calibration should fix. Check the timer reading.`); return; }
+  const res = await fetch("/calibration", { method: "POST", headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ lag_s: lag, hud_s: hud, video_s: v.currentTime }) });
+  if (!res.ok) { alert("Saving the calibration failed."); return; }
+  D.video.lag_s = Math.round(lag * 1000) / 1000;
+  D.video.source = "this run";
+  renderSync();
+  draw();
+}
+
+// ---- the distance grid -----------------------------------------------------
+const idx = (m) => Math.round(m / D.grid_m);
+const atM = (run, key, m) => {
+  const i = idx(m);
+  return i >= 0 && i < run.grid[key].length ? run.grid[key][i] : null;
+};
+// Distance the target had reached at drive-clock time ts.
+function distAt(ts) {
+  const g = target.grid.ts;
+  let lo = 0, hi = g.length - 1, best = 0;
+  while (lo <= hi) {
+    const mid = (lo + hi) >> 1;
+    if (g[mid] == null) { hi = mid - 1; continue; }
+    if (g[mid] <= ts) { best = mid; lo = mid + 1; } else hi = mid - 1;
+  }
+  return best * D.grid_m;
+}
+const lastReached = (run) => {
+  const t = run.grid.t;
+  for (let i = t.length - 1; i >= 0; i--) if (t[i] != null) return i * D.grid_m;
+  return 0;
+};
+
+// ---- segments ----------------------------------------------------------------
+function computeSegments() {
+  segs = [];
+  if (!ref) return;
+  const end = Math.min(lastReached(target), lastReached(ref), D.finish_at ?? Infinity);
+  for (let a = 0; a + D.grid_m <= end; a += D.segment_m) {
+    const b = Math.min(a + D.segment_m, end);
+    const ta = atM(target, "t", a), tb = atM(target, "t", b);
+    const ra = atM(ref, "t", a), rb = atM(ref, "t", b);
+    if ([ta, tb, ra, rb].some((v) => v == null)) continue;
+    let minYou = Infinity, minRef = Infinity;
+    for (let m = a; m <= b; m += D.grid_m) {
+      minYou = Math.min(minYou, atM(target, "speed_kmh", m) ?? Infinity);
+      minRef = Math.min(minRef, atM(ref, "speed_kmh", m) ?? Infinity);
+    }
+    segs.push({ a, b, loss: (tb - ta) - (rb - ra), minYou, minRef });
+  }
+  ranked = segs.map((s, i) => i).filter((i) => segs[i].loss > 0.05)
+    .sort((x, y) => segs[y].loss - segs[x].loss).slice(0, TOP_N);
+}
+
+// ---- rendering: header, metrics, strip, list ------------------------------------
+function renderHeader() {
+  const when = D.started_at ? D.started_at.replace("T", " ").slice(0, 16) : "";
+  $("title").textContent = D.stage;
+  $("subtitle").textContent = `${D.car} · ${when} · ${target.status}`;
+  $("seglen").textContent = D.segment_m;
+  $("leadin").textContent = LEAD_IN_S;
+}
+
+function renderMetrics() {
+  const notes = [];
+  const end = ref ? Math.min(lastReached(target), lastReached(ref), D.finish_at ?? Infinity) : 0;
+  const youT = target.finish_t ?? target.official_t, refT = ref ? ref.finish_t ?? ref.official_t : null;
+  let lost = null, lostLabel = "Lost vs comparison";
+  if (ref && youT != null && refT != null) lost = youT - refT;
+  else if (ref) {
+    lost = atM(target, "t", end) - atM(ref, "t", end);
+    lostLabel = `Lost by ${fmtKm(end)} km`;
+  }
+  const losing = segs.filter((s) => s.loss > 0.05);
+  const cells = [
+    ["This run", fmtT(youT)],
+    ["Comparison", ref ? fmtT(refT) : "none"],
+    [lostLabel, lost == null ? "–" : `${sign(lost)} s`, lost > 0 ? "bad" : lost < 0 ? "good" : ""],
+    ["Blocks losing time", ref ? `${losing.length} of ${segs.length}` : "–"],
+    ["Lost in them", ref ? `${losing.reduce((a, s) => a + s.loss, 0).toFixed(2)} s` : "–"],
+  ];
+  $("metrics").innerHTML = cells.map(([k, v, c]) =>
+    `<div class="metric"><div class="k">${k}</div><div class="v ${c || ""}">${v}</div></div>`).join("");
+
+  if (!ref) notes.push("No clean run of this stage in this car to compare against yet, so there are no losses to rank. The traces show this run alone.");
+  if (D.finish_at == null) {
+    const clocked = D.runs.some((r) => r.timing === "clock");
+    notes.push((clocked
+      ? "There is no clean run of this stage in this car to read the finish line from"
+      : "None of these runs carries the game's per-frame stage clock (recorded before 10 September 2026), so the finish line is unknown")
+      + ". Times along the stage run from when each car started moving, so a slow start is not counted, and the last blocks may include the roll-out after the finish. The headline times are the game's own.");
+  }
+  for (const r of [target, ref]) if (r && r.timing === "approx" && D.finish_at != null)
+    notes.push(`${r === target ? "This run" : "The comparison run"} has no stage clock and no official time to anchor on, so its time runs from when the car started moving.`);
+  if (!D.video.available) notes.push(D.video.file
+    ? `The video file is missing: ${D.video.file}`
+    : D.video.error ? `No video for this run: ${D.video.error}` : "This run was recorded without --obs, so it has no video.");
+  if (target.status === "clean" && ref && youT != null && refT != null && youT < refT)
+    notes.push("This run is your fastest here, so it is compared with your next best. Blocks shown as losses are where the slower run was quicker.");
+  $("notes").innerHTML = notes.map((n) => `<div class="note">${n}</div>`).join("");
+}
+
+function lossColor(loss) {
+  if (loss <= 0) return css("--gain");
+  if (loss <= 0.2) return css("--loss1");
+  if (loss <= 0.5) return css("--loss2");
+  return css("--loss3");
+}
+
+function renderStrip() {
+  const strip = $("strip");
+  strip.innerHTML = "";
+  $("striprange").textContent = `0 → ${fmtKm(lastReached(target))} km from the start line`;
+  if (!segs.length) { strip.innerHTML = `<div style="background:var(--line);cursor:default"></div>`; return; }
+  segs.forEach((s, i) => {
+    const el = document.createElement("div");
+    el.style.background = lossColor(s.loss);
+    el.title = `${fmtKm(s.a)}–${fmtKm(s.b)} km: ${sign(s.loss)} s`;
+    el.onclick = () => select(i, true);
+    strip.appendChild(el);
+  });
+}
+
+function renderLosses() {
+  const box = $("losses");
+  if (!ranked.length) {
+    box.innerHTML = `<div class="sub">${ref ? "No block lost more than 0.05 s." : "Nothing to compare against."}</div>`;
+    return;
+  }
+  box.innerHTML = ranked.map((si, n) => {
+    const s = segs[si];
+    const dv = s.minYou - s.minRef;
+    const fact = Number.isFinite(dv)
+      ? `slowest point ${Math.round(s.minYou)} km/h, comparison ${Math.round(s.minRef)} km/h (${dv >= 0 ? "+" : "−"}${Math.abs(Math.round(dv))})`
+      : "";
+    return `<div class="loss" data-seg="${si}"><span class="n">#${n + 1}</span>
+      <span>${fmtKm(s.a)}–${fmtKm(s.b)} km</span><span class="t bad">+${s.loss.toFixed(2)} s</span>
+      <span class="f">${fact}</span></div>`;
+  }).join("");
+  box.querySelectorAll(".loss").forEach((el) => (el.onclick = () => select(+el.dataset.seg, true)));
+}
+
+function markSelection() {
+  [...$("strip").children].forEach((el, i) => el.classList.toggle("sel", i === selected));
+  document.querySelectorAll(".loss").forEach((el) => el.classList.toggle("sel", +el.dataset.seg === selected));
+}
+
+// ---- selection and video control ------------------------------------------------
+const video = () => document.querySelector("video");
+
+function seekToM(m, leadS = 0) {
+  const ts = atM(target, "ts", m);
+  const v = video();
+  cursorM = m;
+  if (ts == null || !v) { draw(); return; }
+  const vt = toVideo(ts - leadS);
+  if (vt != null) v.currentTime = vt;
+  draw();
+}
+
+function select(i, play) {
+  selected = i;
+  const s = segs[i];
+  windowM = [Math.max(0, s.a - CONTEXT_M), s.b + CONTEXT_M];
+  markSelection();
+  seekToM(s.a, LEAD_IN_S);
+  if (play && video()) video().play();
+}
+
+function stepLoss(dir) {
+  if (!ranked.length) return;
+  const at = ranked.indexOf(selected);
+  const next = at < 0 ? 0 : (at + dir + ranked.length) % ranked.length;
+  select(ranked[next], true);
+}
+
+function tick() {
+  const v = video();
+  if (v && !v.seeking) {
+    const ts = fromVideo(v.currentTime);
+    if (ts != null) {
+      const m = distAt(ts);
+      if (m !== cursorM) { cursorM = m; follow(); draw(); }
+      if (loop && selected >= 0 && !v.paused) {
+        const endTs = atM(target, "ts", segs[selected].b);
+        if (endTs != null && ts > endTs + LEAD_OUT_S) seekToM(segs[selected].a, LEAD_IN_S);
+      }
+    }
+    const t = ts != null ? atM(target, "t", cursorM) : null;
+    $("readout").textContent = `video ${fmtT(v.currentTime)} · ${fmtKm(cursorM)} km · stage ${fmtT(t)}`;
+    $("play").textContent = v.paused ? "Play" : "Pause";
+  }
+  requestAnimationFrame(tick);
+}
+
+// Keep the trace window on the cursor while the video plays past its edge.
+function follow() {
+  const span = windowM[1] - windowM[0];
+  if (cursorM < windowM[0] || cursorM > windowM[1]) {
+    windowM = [Math.max(0, cursorM - span * 0.2), Math.max(0, cursorM - span * 0.2) + span];
+  }
+}
+
+// ---- drawing ---------------------------------------------------------------------
+function fit(canvas) {
+  const r = canvas.getBoundingClientRect(), dpr = window.devicePixelRatio || 1;
+  canvas.width = Math.round(r.width * dpr); canvas.height = Math.round(r.height * dpr);
+  const ctx = canvas.getContext("2d");
+  ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+  return [ctx, r.width, r.height];
+}
+
+const LANES = [
+  { label: "Time vs comparison (s), from the left edge", h: 1.1, kind: "delta" },
+  { label: "Speed (km/h)", h: 1.4, keys: ["speed_kmh"] },
+  { label: "Throttle and brake", h: 1.1, kind: "pedals" },
+  { label: "Steering (left −, right +)", h: 1, keys: ["steer"], symmetric: true },
+];
+
+function drawTraces() {
+  const [ctx, W, H] = fit($("traces"));
+  const [m0, m1] = windowM;
+  $("window").textContent = `${fmtKm(m0)}–${fmtKm(m1)} km`;
+  const left = 8, right = W - 8, gap = 18;
+  const total = LANES.reduce((a, l) => a + l.h, 0);
+  const usable = H - gap * LANES.length - 14;
+  const X = (m) => left + ((m - m0) / (m1 - m0)) * (right - left);
+  ctx.font = "11px system-ui, sans-serif";
+  ctx.textBaseline = "top";
+
+  // the selected block, shaded across every lane
+  if (selected >= 0) {
+    const s = segs[selected];
+    ctx.fillStyle = css("--line");
+    ctx.fillRect(X(s.a), 0, X(s.b) - X(s.a), H - 14);
+  }
+
+  let y = 0;
+  for (const lane of LANES) {
+    const lh = (usable * lane.h) / total;
+    ctx.fillStyle = css("--muted");
+    ctx.fillText(lane.label, left, y);
+    const top = y + 14, bot = y + 14 + lh;
+    ctx.strokeStyle = css("--line"); ctx.lineWidth = 1;
+    ctx.beginPath(); ctx.moveTo(left, bot); ctx.lineTo(right, bot); ctx.stroke();
+
+    const series = (run, key, offset = 0) => {
+      const pts = [];
+      for (let m = m0; m <= m1; m += D.grid_m) {
+        const v = atM(run, key, m);
+        pts.push(v == null ? null : [m, v - offset]);
+      }
+      return pts;
+    };
+    const line = (pts, lo, hi, color, width, dash) => {
+      const Y = (v) => bot - ((v - lo) / (hi - lo || 1)) * lh;
+      ctx.strokeStyle = color; ctx.lineWidth = width; ctx.setLineDash(dash || []);
+      ctx.beginPath(); let pen = false;
+      for (const p of pts) {
+        if (!p) { pen = false; continue; }
+        const x = X(p[0]), yy = Y(Math.min(hi, Math.max(lo, p[1])));
+        pen ? ctx.lineTo(x, yy) : ctx.moveTo(x, yy); pen = true;
+      }
+      ctx.stroke(); ctx.setLineDash([]);
+      return Y;
+    };
+
+    if (lane.kind === "delta") {
+      if (ref) {
+        const base = (atM(target, "t", m0) ?? 0) - (atM(ref, "t", m0) ?? 0);
+        const pts = [];
+        for (let m = m0; m <= m1; m += D.grid_m) {
+          const a = atM(target, "t", m), b = atM(ref, "t", m);
+          pts.push(a == null || b == null ? null : [m, a - b - base]);
+        }
+        const vals = pts.filter(Boolean).map((p) => p[1]);
+        const ext = Math.max(0.2, ...vals.map(Math.abs));
+        const Y = line(pts, -ext, ext, css("--brake"), 2);
+        ctx.strokeStyle = css("--line-strong"); ctx.setLineDash([3, 3]);
+        ctx.beginPath(); ctx.moveTo(left, Y(0)); ctx.lineTo(right, Y(0)); ctx.stroke(); ctx.setLineDash([]);
+        ctx.fillStyle = css("--muted");
+        ctx.fillText(`+${ext.toFixed(2)} lost`, right - 70, top);
+        ctx.fillText(`−${ext.toFixed(2)} gained`, right - 80, bot - 13);
+      } else {
+        ctx.fillStyle = css("--faint"); ctx.fillText("no comparison run", left, top + lh / 2 - 6);
+      }
+    } else if (lane.kind === "pedals") {
+      if (ref) {
+        line(series(ref, "gas"), 0, 1, css("--ref"), 1, [4, 3]);
+        line(series(ref, "brake"), 0, 1, css("--ref"), 1, [1, 2]);
+      }
+      line(series(target, "gas"), 0, 1, css("--gas"), 1.8);
+      line(series(target, "brake"), 0, 1, css("--brake"), 1.8);
+    } else {
+      const key = lane.keys[0];
+      const a = series(target, key), b = ref ? series(ref, key) : [];
+      const vals = a.concat(b).filter(Boolean).map((p) => p[1]);
+      let lo = Math.min(...vals), hi = Math.max(...vals);
+      if (lane.symmetric) { const e = Math.max(Math.abs(lo), Math.abs(hi), 0.05); lo = -e; hi = e; }
+      else { lo = Math.max(0, lo - 5); hi += 5; }
+      if (!Number.isFinite(lo)) { lo = 0; hi = 1; }
+      if (ref) line(b, lo, hi, css("--ref"), 1.5);
+      line(a, lo, hi, css("--you"), 1.8);
+      ctx.fillStyle = css("--muted");
+      ctx.fillText(Math.round(hi * (lane.symmetric ? 100 : 1)) + (lane.symmetric ? "%" : ""), right - 30, top);
+    }
+    y = bot + gap;
+  }
+
+  // distance ticks
+  ctx.fillStyle = css("--muted");
+  const step = (m1 - m0) > 800 ? 200 : 100;
+  for (let m = Math.ceil(m0 / step) * step; m <= m1; m += step) {
+    ctx.fillText(fmtKm(m), X(m) - 12, H - 12);
+  }
+  // cursor
+  if (cursorM >= m0 && cursorM <= m1) {
+    ctx.strokeStyle = css("--ink"); ctx.lineWidth = 1; ctx.setLineDash([4, 3]);
+    ctx.beginPath(); ctx.moveTo(X(cursorM), 0); ctx.lineTo(X(cursorM), H - 14); ctx.stroke(); ctx.setLineDash([]);
+  }
+}
+
+let mapBox = null;
+function drawMap() {
+  const [ctx, W, H] = fit($("map"));
+  const xs = target.grid.car_x, zs = target.grid.car_z;
+  if (!mapBox) {
+    let x0 = Infinity, x1 = -Infinity, z0 = Infinity, z1 = -Infinity;
+    xs.forEach((x, i) => { if (x == null) return; x0 = Math.min(x0, x); x1 = Math.max(x1, x);
+      z0 = Math.min(z0, -zs[i]); z1 = Math.max(z1, -zs[i]); });
+    mapBox = { x0, x1, z0, z1 };
+  }
+  const { x0, x1, z0, z1 } = mapBox, pad = 10;
+  const k = Math.min((W - 2 * pad) / (x1 - x0 || 1), (H - 2 * pad) / (z1 - z0 || 1));
+  const ox = (W - k * (x1 - x0)) / 2, oy = (H - k * (z1 - z0)) / 2;
+  // north up: the export established that ACR's z axis runs south
+  const P = (i) => [ox + (xs[i] - x0) * k, H - (oy + (-zs[i] - z0) * k)];
+  const path = (i0, i1, color, width) => {
+    ctx.strokeStyle = color; ctx.lineWidth = width; ctx.beginPath(); let pen = false;
+    for (let i = Math.max(0, i0); i <= Math.min(xs.length - 1, i1); i++) {
+      if (xs[i] == null) { pen = false; continue; }
+      const [x, y] = P(i); pen ? ctx.lineTo(x, y) : ctx.moveTo(x, y); pen = true;
+    }
+    ctx.stroke();
+  };
+  path(0, xs.length - 1, css("--line-strong"), 2);
+  ranked.forEach((si) => path(idx(segs[si].a), idx(segs[si].b), lossColor(segs[si].loss), 4));
+  if (selected >= 0) path(idx(segs[selected].a), idx(segs[selected].b), css("--ink"), 4);
+  const i = idx(cursorM);
+  if (xs[i] != null) {
+    const [x, y] = P(i);
+    ctx.fillStyle = css("--you"); ctx.beginPath(); ctx.arc(x, y, 5, 0, 7); ctx.fill();
+  }
+}
+
+function markHere() {
+  const at = Math.floor(cursorM / D.segment_m);
+  [...$("strip").children].forEach((el, i) => el.classList.toggle("here", i === at));
+}
+
+let pending = false;
+function draw() {
+  if (pending) return;
+  pending = true;
+  requestAnimationFrame(() => { pending = false; drawTraces(); drawMap(); markHere(); });
+}
+
+// ---- setup -------------------------------------------------------------------------
+function pickRef(id) {
+  ref = D.runs.find((r) => r.id === id) || null;
+  computeSegments();
+  renderMetrics(); renderStrip(); renderLosses();
+  if (ranked.length) { selected = ranked[0]; const s = segs[selected];
+    windowM = [Math.max(0, s.a - CONTEXT_M), s.b + CONTEXT_M]; }
+  else { selected = -1; windowM = [0, Math.min(lastReached(target), 1000)]; }
+  markSelection();
+  draw();
+}
+
+function setupRefs() {
+  const pool = D.runs.filter((r) => !r.is_target && r.status === "clean" && r.grid.t.some((v) => v != null));
+  const key = (r) => r.finish_t ?? r.official_t ?? Infinity;
+  pool.sort((a, b) => key(a) - key(b));
+  const sel = $("ref");
+  sel.innerHTML = pool.length
+    ? pool.map((r, i) => `<option value="${r.id}">${i === 0 ? "fastest: " : ""}${r.label} · ${fmtT(r.finish_t ?? r.official_t)}</option>`).join("")
+    : `<option value="">no clean run to compare with</option>`;
+  sel.onchange = () => pickRef(sel.value);
+  pickRef(pool.length ? pool[0].id : "");
+}
+
+function setupVideo() {
+  const box = $("videobox");
+  if (D.video.available) {
+    box.innerHTML = `<video src="/video" preload="auto" controls playsinline></video>`;
+    const v = video();
+    v.addEventListener("error", () => {
+      box.innerHTML = `<div class="novideo">The browser could not play this video. Chrome and Edge play OBS's default H.264 MP4. If OBS records HEVC or AV1, switch its encoder to H.264 (x264 or NVENC H.264).</div>`;
+    });
+  } else {
+    box.innerHTML = `<div class="novideo">No video for this run. The traces and losses still work.</div>`;
+  }
+  $("play").onclick = () => { const v = video(); if (v) v.paused ? v.play() : v.pause(); };
+  document.querySelectorAll("[data-rate]").forEach((b) => (b.onclick = () => {
+    const v = video(); if (v) v.playbackRate = +b.dataset.rate;
+    document.querySelectorAll("[data-rate]").forEach((x) => x.classList.toggle("on", x === b));
+  }));
+  $("loop").onclick = () => { loop = !loop; $("loop").classList.toggle("on", loop); };
+  $("calibrate").onclick = calibrate;
+  if (!D.video.available) $("calibrate").style.display = "none";
+  renderSync();
+}
+
+function setupInput() {
+  $("traces").addEventListener("click", (e) => {
+    const r = e.currentTarget.getBoundingClientRect();
+    const m = windowM[0] + ((e.clientX - r.left - 8) / (r.width - 16)) * (windowM[1] - windowM[0]);
+    seekToM(Math.max(0, Math.round(m / D.grid_m) * D.grid_m));
+  });
+  document.addEventListener("keydown", (e) => {
+    if (e.target.tagName === "SELECT") return;
+    const v = video();
+    if (e.key === " ") { e.preventDefault(); if (v) v.paused ? v.play() : v.pause(); }
+    else if (e.key === "," && v) { v.pause(); v.currentTime = Math.max(0, v.currentTime - FRAME_S); }
+    else if (e.key === "." && v) { v.pause(); v.currentTime += FRAME_S; }
+    else if (e.key === "j" || e.key === "J") stepLoss(-1);
+    else if (e.key === "k" || e.key === "K") stepLoss(1);
+    else if (e.key === "l" || e.key === "L") $("loop").click();
+    else if ((e.key === "r" || e.key === "R") && selected >= 0) { seekToM(segs[selected].a, LEAD_IN_S); if (v) v.play(); }
+  });
+  window.addEventListener("resize", draw);
+  matchMedia("(prefers-color-scheme: dark)").addEventListener("change", () => { renderStrip(); markSelection(); draw(); });
+}
+
+fetch("/data.json").then((r) => r.json()).then((data) => {
+  D = data;
+  target = D.runs.find((r) => r.is_target);
+  document.title = `Review · ${D.stage}`;
+  renderHeader();
+  setupVideo();
+  setupRefs();
+  setupInput();
+  if (selected >= 0) seekToM(segs[selected].a, LEAD_IN_S);
+  requestAnimationFrame(tick);
+});
+</script>
+</body>
+</html>

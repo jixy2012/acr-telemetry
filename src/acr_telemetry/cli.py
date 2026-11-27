@@ -233,6 +233,43 @@ def cmd_export(args) -> int:
     return 0
 
 
+def cmd_review(args) -> int:
+    """Open one run's review page: its video beside its data, against another run."""
+    from .review import build, find_run, serve
+
+    runs_dir = Path(args.runs)
+    try:
+        target = find_run(runs_dir, args.run)
+        data = build(target, runs_dir)
+    except (LookupError, ValueError) as exc:
+        print(f"error: {exc}", file=sys.stderr)
+        return 2
+
+    you = next(r for r in data["runs"] if r["is_target"])
+    print(f"{data['stage']} — {data['car']}")
+    print(f"  reviewing {you['label']}  {you['status']}")
+    # The timing check, out loud: the time this computes at the finish beside
+    # the game's own stage time, for every run that has both.
+    for run in data["runs"]:
+        if run["finish_t"] is not None and run["official_t"] is not None:
+            print(
+                f"  {run['label']}  finish {run['finish_t']:7.2f} s  "
+                f"game {run['official_t']:7.2f} s  ({run['timing']})"
+            )
+    if data["finish_at"] is None:
+        print("  finish line unknown (no clean run with a stage clock), so times run from when each car moved")
+    if not data["video"]["available"]:
+        reason = data["video"]["error"] or (
+            f"missing file {data['video']['file']}" if data["video"]["file"] else "recorded without --obs"
+        )
+        print(f"  no video: {reason}")
+    try:
+        serve(data, target, port=args.port, open_browser=not args.no_browser)
+    except KeyboardInterrupt:
+        print("\nstopped.")
+    return 0
+
+
 def cmd_channels(args) -> int:
     """Print both gates: struct -> CSV, and CSV -> MoTeC.
 
@@ -462,6 +499,22 @@ def main() -> int:
         "so samples are resampled onto this grid either way)",
     )
     p_export.set_defaults(func=cmd_export)
+
+    p_review = sub.add_parser(
+        "review", help="review a run in the browser: its video beside its data"
+    )
+    p_review.add_argument(
+        "run",
+        nargs="?",
+        help="the run: a timestamp prefix such as 2026-11-26T20-45, or a path to "
+        "one of its files. Defaults to the newest run with a video",
+    )
+    p_review.add_argument("--runs", default="runs", help="directory of recorded runs")
+    p_review.add_argument("--port", type=int, default=0, help="local port (default: any free one)")
+    p_review.add_argument(
+        "--no-browser", action="store_true", help="print the address instead of opening it"
+    )
+    p_review.set_defaults(func=cmd_review)
 
     args = parser.parse_args()
     if not getattr(args, "func", None):

@@ -10,6 +10,13 @@
       naturally aspirated car and `numberOfTyresOut` reads zero if you stay on
       the road, and neither is evidence about the game.
 - [ ] Export reads the ledger, so flat channels are marked rather than dropped.
-- [ ] Delta-over-distance between two runs on the same stage.
+- [x] Delta-over-distance between two runs on the same stage: `review`, a
+      browser page with the run's video beside it. See [Review](review.md).
+- [ ] Review stage 2: measured flags per loss (braking point, slowest point,
+      coasting, lifts, oversteer, extra steering), notes saved per loss, and
+      repeat leaks marked across all runs of a stage.
+- [ ] Review stage 3: progress across sessions, leak by leak.
+- [ ] Logger: measure the OBS lag at record time instead of calibrating it
+      afterwards.
 - [ ] Derived channels: coast time while yaw is stable, steering corrections
       with stage geometry removed, understeer/oversteer balance.

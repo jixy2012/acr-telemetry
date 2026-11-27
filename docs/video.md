@@ -77,11 +77,20 @@ video_s = sample_t_s - (pair_t_s - pair_video_s)
 
 The pairs are measured, not computed from timestamps. The logger asks OBS how
 long the file is (`GetRecordStatus`) and notes the run clock at the midpoint of
-that round trip. OBS reports duration in whole frames, so a pair is good to
-about one frame. The first pair is taken a second after the recording starts,
+that round trip. The first pair is taken a second after the recording starts,
 because the encoder needs a moment to produce anything. After that a pair is
 taken every 30 s while driving, so any drift between the two clocks is visible
 in the data instead of silently built in.
+
+**The pairs trail the picture by a constant lag.** OBS's duration counts only
+frames it has already encoded and written. The frame being captured at that
+instant is still in the encoder, so it lands later in the file than the pair
+says. Checked against the game's own stage timer, which is in every frame: on
+one run the gap was 1.006, 1.019, 1.022 and 1.037 s at four points spread
+over four minutes. So the pairs don't drift relative to each other, but every
+one of them is about a second early. The lag belongs to the OBS encoder
+settings rather than to a run, so `review` calibrates it once against the
+on-screen timer and reuses it. See [Review](review.md#calibrating-the-video).
 
 A pause is the one moment the two clocks step relative to each other: the run
 clock stops the instant physics goes dark, but the video keeps running until
