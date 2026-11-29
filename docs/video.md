@@ -31,9 +31,10 @@ uv run acr-telemetry log --obs
 ```
 
 With `--obs`, the logger starts OBS itself if it isn't running, minimised to
-the tray, and waits for it to be ready, which takes about 10 s. It does that
-when it launches and again at the start of any run where OBS has been closed
-since. It only starts an OBS installed on this machine, found through the
+the tray, as soon as it launches. It checks every 5 s that OBS is still open
+and reopens it if it isn't, so OBS is ready long before a run starts, even if
+you closed it in between. Measured: closed and back answering in under 5 s.
+Only a run started within seconds of OBS closing waits for it. It only starts an OBS installed on this machine, found through the
 installer's registry entry, and passes `--disable-shutdown-check` so a crash
 last time can't leave OBS waiting on a safe-mode prompt nobody is looking at.
 

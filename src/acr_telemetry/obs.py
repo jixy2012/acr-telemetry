@@ -167,6 +167,24 @@ def ensure_obs(settings: "ObsSettings", say: Callable[[str], None] = print) -> b
         return False
 
 
+# How often the logger checks OBS is still open. A local port probe, so cheap.
+OBS_WATCH_S = 5.0
+
+
+def keep_obs_up(settings: "ObsSettings", say: Callable[[str], None] = print,
+                every: float = OBS_WATCH_S) -> None:
+    """For the life of the logger, start OBS whenever it isn't running.
+
+    Started at launch and checked every few seconds, so a closed OBS is back
+    long before the next run and a run never waits for it to boot. After a
+    launch that failed, it waits a minute before trying again, so a broken
+    install isn't relaunched every five seconds.
+    """
+    while True:
+        ok = ensure_obs(settings, say)
+        time.sleep(every if ok else 60.0)
+
+
 class ObsClient:
     """The smallest obs-websocket v5 client that does the job.
 

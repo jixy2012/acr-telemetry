@@ -109,7 +109,7 @@ uv run acr-telemetry log --obs
 ```
 
 You don't need to open OBS. The logger starts it, minimised to the tray, when
-it launches. It then starts the recording when a run starts, pauses it with the
+it launches, and reopens it within seconds if it's closed. It then starts the recording when a run starts, pauses it with the
 game, and stops it when the run is saved. The run's `.json` gets the video's
 path and the measured mapping from `t_s` to video time. If OBS can't be started
 or reached, the run is captured as usual and the `.json` says why there is no

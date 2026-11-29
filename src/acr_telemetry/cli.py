@@ -52,14 +52,15 @@ def cmd_log(args) -> int:
             password=args.obs_password or os.environ.get("ACR_OBS_PASSWORD"),
         )
     if obs is not None:
-        # Start OBS now, in the background, so it is up long before the first
-        # run and nobody has to remember to open it. A run that starts while
-        # it is still booting waits for it on the video thread, never here.
+        # Start OBS now, in the background, and reopen it whenever it's closed,
+        # so it is up long before every run and nobody has to remember to open
+        # it. Only a run that starts within seconds of OBS closing waits for
+        # it, and that wait is on the video thread, never here.
         import threading
 
-        from .obs import ensure_obs
+        from .obs import keep_obs_up
 
-        threading.Thread(target=ensure_obs, args=(obs,), name="obs-start", daemon=True).start()
+        threading.Thread(target=keep_obs_up, args=(obs,), name="obs-watch", daemon=True).start()
     rec = Recorder(out_dir=Path(args.out), hz=args.hz, raw=args.raw, obs=obs)
     try:
         rec.run()
