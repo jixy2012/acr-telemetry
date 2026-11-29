@@ -108,10 +108,12 @@ then:
 uv run acr-telemetry log --obs
 ```
 
-The logger starts the recording when a run starts, pauses it with the game, and
-stops it when the run is saved. The run's `.json` gets the video's path and the
-measured mapping from `t_s` to video time. If OBS is not running, the run is
-captured as usual and the `.json` says why there is no video. See
+You don't need to open OBS. The logger starts it, minimised to the tray, when
+it launches. It then starts the recording when a run starts, pauses it with the
+game, and stops it when the run is saved. The run's `.json` gets the video's
+path and the measured mapping from `t_s` to video time. If OBS can't be started
+or reached, the run is captured as usual and the `.json` says why there is no
+video. See
 [Video](docs/video.md).
 
 ## Review a run

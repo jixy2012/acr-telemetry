@@ -30,6 +30,13 @@ Then run the logger from the repo folder:
 uv run acr-telemetry log --obs
 ```
 
+With `--obs`, the logger starts OBS itself if it isn't running, minimised to
+the tray, and waits for it to be ready, which takes about 10 s. It does that
+when it launches and again at the start of any run where OBS has been closed
+since. It only starts an OBS installed on this machine, found through the
+installer's registry entry, and passes `--disable-shutdown-check` so a crash
+last time can't leave OBS waiting on a safe-mode prompt nobody is looking at.
+
 `log` reads `.env` from the working directory. A variable already set in the
 shell takes precedence over the file, and `--obs-password` overrides both. For the
 always-on startup logger, add `--obs` to the `log` line in
@@ -58,6 +65,13 @@ that run has no video. That avoids stopping a recording that someone else
 started.
 
 ## The sync, in the `.json`
+
+Checked on real OBS: the live reading at the moment the recording stopped was
+11.946 s and the file was 11.95 s long, across a 3 s pause. The reported
+reading was 0.28 s behind on that clip with no game running, against about a
+second while driving, which is why the lag is measured on every run instead of
+assumed.
+
 
 ```json
 "video": {

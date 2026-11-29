@@ -44,6 +44,8 @@ import queue
 import select
 import socket
 import struct
+import subprocess
+import sys
 import threading
 import time
 from dataclasses import dataclass
@@ -66,6 +68,103 @@ IO_TIMEOUT_S = 10.0
 
 class ObsError(Exception):
     pass
+
+
+# How long OBS gets to come up after the logger starts it. A cold start with a
+# game capture source takes a few seconds; the wait ends as soon as the
+# WebSocket port answers.
+OBS_START_WAIT_S = 30.0
+_LOCAL = ("localhost", "127.0.0.1", "::1")
+_launch_lock = threading.Lock()
+
+
+def _obs_exe():
+    """obs64.exe from the installer's registry key, else the default path."""
+    from pathlib import Path
+
+    roots = []
+    if sys.platform == "win32":
+        import winreg
+
+        try:
+            with winreg.OpenKey(winreg.HKEY_LOCAL_MACHINE, r"SOFTWARE\OBS Studio") as key:
+                roots.append(Path(winreg.QueryValue(key, None)))
+        except OSError:
+            pass
+        roots.append(Path(os.environ.get("ProgramFiles", r"C:\Program Files")) / "obs-studio")
+    for root in roots:
+        exe = root / "bin" / "64bit" / "obs64.exe"
+        if exe.is_file():
+            return exe
+    return None
+
+
+def _port_open(host: str, port: int) -> bool:
+    try:
+        socket.create_connection((host, port), timeout=0.5).close()
+        return True
+    except OSError:
+        return False
+
+
+def _ready(settings: "ObsSettings") -> bool:
+    """True once OBS answers requests. Its WebSocket port opens a few seconds
+    before it has finished loading, and until then every request is refused
+    with "not ready"."""
+    if not _port_open(settings.host, settings.port):
+        return False
+    client = ObsClient(**vars(settings), timeout=2.0)
+    try:
+        client.connect()
+        client.request("GetVersion")
+        return True
+    except ObsError:
+        return False
+    finally:
+        client.close()
+
+
+def ensure_obs(settings: "ObsSettings", say: Callable[[str], None] = print) -> bool:
+    """Start OBS if it is installed here and not running. True once its
+    WebSocket server answers.
+
+    Only for an OBS on this machine: a remote host is someone else's to start.
+    Started minimised to the tray, and with the shutdown check off so a crash
+    last time cannot leave it waiting on a "start in safe mode?" dialog that
+    nobody is looking at. Safe to call from several threads; one launch wins.
+    """
+    if settings.host not in _LOCAL:
+        return _port_open(settings.host, settings.port)
+    with _launch_lock:
+        if _port_open(settings.host, settings.port):
+            return True
+        exe = _obs_exe()
+        if exe is None:
+            return False
+        say("starting OBS…")
+        flags = 0
+        if sys.platform == "win32":
+            flags = subprocess.DETACHED_PROCESS | subprocess.CREATE_NEW_PROCESS_GROUP
+        try:
+            # OBS looks for its data relative to the working directory, so it
+            # must start in its own bin folder.
+            subprocess.Popen(
+                [str(exe), "--minimize-to-tray", "--disable-shutdown-check"],
+                cwd=exe.parent, creationflags=flags, close_fds=True,
+                stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+            )
+        except OSError as exc:
+            say(f"WARNING — could not start OBS: {exc}")
+            return False
+        deadline = time.perf_counter() + OBS_START_WAIT_S
+        while time.perf_counter() < deadline:
+            if _ready(settings):
+                say("OBS is up")
+                return True
+            time.sleep(0.5)
+        say(f"WARNING — started OBS, but its WebSocket server did not answer within "
+            f"{OBS_START_WAIT_S:.0f} s. Is it enabled under Tools -> WebSocket Server Settings?")
+        return False
 
 
 class ObsClient:
@@ -416,6 +515,9 @@ class RunVideo:
                 return
 
     def _start(self) -> None:
+        # Normally already running: the logger starts it at launch. This
+        # covers OBS being closed between runs.
+        ensure_obs(self.settings, self.say)
         try:
             client = ObsClient(**vars(self.settings))
             client.connect()
