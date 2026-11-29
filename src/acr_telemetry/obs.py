@@ -595,6 +595,16 @@ class RunVideo:
         try:
             data, _ = self._client.request("StopRecord")
             self._file = data.get("outputPath")
+            # StopRecord answers at once, but OBS reports the recording active
+            # for about another second, past even its own STOPPED signal. Wait
+            # until it isn't: a restart starts the next run immediately, and
+            # that run would take this recording for someone else's.
+            deadline = time.perf_counter() + IO_TIMEOUT_S
+            while time.perf_counter() < deadline:
+                status, _ = self._client.request("GetRecordStatus")
+                if not status.get("outputActive"):
+                    break
+                time.sleep(0.05)
         except ObsError as exc:
             self._fail(str(exc))
             return
