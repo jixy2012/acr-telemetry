@@ -7,28 +7,70 @@ co-driver's call on the audio, is what tells you *why*.
 
 ## Setting up OBS
 
+Three steps by hand, then one command does the rest.
+
 1. Install [OBS Studio](https://obsproject.com/) 28 or later. obs-websocket is
    built in.
-2. **Tools → WebSocket Server Settings**: tick *Enable WebSocket server*. Leave
-   the port at 4455. *Show Connect Info* gives the password.
-3. Add a *Game Capture* source for ACR, and make sure *Desktop Audio* is
-   captured, since that is where the pace notes are. A mic track is worth having
-   too, so you can talk through a section while it happens.
-4. Pick where recordings go under **Settings → Output → Recording Path**. The
-   `.json` stores the absolute path OBS reports.
+2. In OBS, **Tools → WebSocket Server Settings**: tick *Enable WebSocket
+   server* and leave the port at 4455. *Show Connect Info* gives the password.
+3. Put the password in a `.env` file in the repo folder. It is gitignored, so
+   it stays on this machine:
 
-Put the password in a `.env` file in the repo folder. It is gitignored, so it
-stays on this machine:
+   ```
+   ACR_OBS_PASSWORD=...
+   ```
 
-```
-ACR_OBS_PASSWORD=...
-```
+4. From the repo folder:
+
+   ```bash
+   uv run acr-telemetry obs-setup
+   ```
+
+   Add `--mic Insta360`, or any part of a microphone's name, to pick which mic
+   it records. Without it, the mic OBS already uses is kept, and the command
+   lists the others.
+
+`obs-setup` starts OBS if it isn't running, checks each part of the setup,
+fixes only what differs, and prints `ok`, `changed` or `check` for each. It's
+safe to run again at any time, for example after changing OBS settings by hand.
+
+| It makes sure of | Why |
+| --- | --- |
+| a Game Capture source | the picture is the game |
+| Desktop Audio | the co-driver's calls are there |
+| a mic, with RNNoise noise suppression | so you can talk through the notes |
+| audio track 1: game and mic mixed | the review page plays only the first audio track |
+| audio track 2: mic alone | so whether you spoke after a call can be measured later |
+| recording writes tracks 1 and 2 | |
+| an H.264 encoder and an MP4 or MKV file | so the browser can play it in `review`. It warns rather than changing these |
+
+It ends with a 4 s test recording and reads the file back. It passes only if the
+file has a video track and two audio tracks, and then it deletes the file.
+`--no-test` skips this. On this machine, with OBS 33.0.3, the setup changed the
+track routing and the recorded tracks, and the test file came back with
+`vide, soun, soun`.
+
+New sources go into the current scene. Game Capture keeps OBS's default of
+capturing any full-screen application, which is how ACR runs. Recordings go
+wherever OBS's recording path points, shown in the output. The `.json` stores
+the absolute path OBS reports.
+
+What it can't do is turn the WebSocket server on, since that's how it talks to
+OBS in the first place.
 
 Then run the logger from the repo folder:
 
 ```bash
 uv run acr-telemetry log --obs
 ```
+
+With `--obs`, the logger starts OBS itself if it isn't running, minimised to
+the tray, as soon as it launches. It checks every 5 s that OBS is still open
+and reopens it if it isn't, so OBS is ready long before a run starts, even if
+you closed it in between. Measured: closed and back answering in under 5 s.
+Only a run started within seconds of OBS closing waits for it. It only starts an OBS installed on this machine, found through the
+installer's registry entry, and passes `--disable-shutdown-check` so a crash
+last time can't leave OBS waiting on a safe-mode prompt nobody is looking at.
 
 `log` reads `.env` from the working directory. A variable already set in the
 shell takes precedence over the file, and `--obs-password` overrides both. For the
@@ -61,36 +103,69 @@ started.
 
 ```json
 "video": {
-  "file": "C:/Users/you/Videos/2026-11-24 20-31-07.mkv",
-  "sync": [[1.512, 0.917], [31.520, 30.925], [62.004, 61.409]],
+  "file": "C:/Users/you/Videos/2026-11-28 18-43-36.mp4",
+  "sync": [[1.712, 0.716, 1.001], [31.713, 30.733, 31.002], [421.737, 420.749, 421.026]],
+  "encoder_lag_s": 0.273,
   "error": null
 }
 ```
 
-`sync` is a list of `[t_s, video_s]` pairs: at run time `t_s`, the video was at
-`video_s` seconds. To find the video time of any sample, take the latest pair
-whose `t_s` is at or before it:
+Each `sync` entry is `[t_s, reported_s, live_s]`: run time, OBS's own count,
+and where the video really was. A new entry is taken every 30 s.
+
+### A run
+
+From the 18:43 run on 28 November 2026:
 
 ```
-video_s = sample_t_s - (pair_t_s - pair_video_s)
+telemetry  0.0 ──────────────────────────── 428.9
+video           0.7 ──────────────────────────── 430.4   (run clock)
+           |<-->|                          |<--->|
+         0.7 s: data, no video          1.5 s: video, no data
 ```
 
-The pairs are measured, not computed from timestamps. The logger asks OBS how
-long the file is (`GetRecordStatus`) and notes the run clock at the midpoint of
-that round trip. OBS reports duration in whole frames, so a pair is good to
-about one frame. The first pair is taken a second after the recording starts,
-because the encoder needs a moment to produce anything. After that a pair is
-taken every 30 s while driving, so any drift between the two clocks is visible
-in the data instead of silently built in.
+- **Offset** = when the video started, on the run clock = `t_s - live_s`.
+  It's 0.711 s here.
+- **Video time of a sample** = `t_s - offset`, using the latest entry at or
+  before that sample.
+- The offset is measured on every run, because it depends on how fast OBS
+  started recording.
+- It stayed at 0.711 s for the whole run, so the two clocks don't drift.
+- Checked against the game's on-screen timer at 4 points: within 2–7 ms.
 
-A pause is the one moment the two clocks step relative to each other: the run
-clock stops the instant physics goes dark, but the video keeps running until
-the run suspends 1.5 s later, and the run clock restarts 0.6 s before the video
-resumes. So a fresh pair is taken a second after every resume. The second or
-so straight after an unpause uses the pair from before the pause, and is off
-by that step.
+### A pause
 
-`video` is `null` when `--obs` was not given. With `--obs`, it is always
-present. `error` explains a run with no video or a partial one, for example
-OBS not running or the connection dropping mid-stage. `file` is `null` until
-the recording has been stopped.
+```
+run clock  ──────────┤ stops              starts ├──────────
+video      ───────────────┤ paused              resumed ├───
+                     |<-->|                      |<---->|
+            1.5 s: video, no data       0.6 s: data, no video
+```
+
+- The offset shifts across a pause, so a new entry is taken 1 s after each
+  resume.
+- `live_s` subtracts the time OBS was paused, taken from its PAUSED and
+  RESUMED signals.
+- Not yet checked against the timer on a real drive.
+
+### The two readings
+
+- **`live_s`**: the time since OBS signalled "started", minus paused time.
+  Each signal is stamped on the logger's clock as it arrives. This is the
+  one to use.
+- **`reported_s`**: OBS's count of frames already encoded. It trails the
+  picture by whatever is still in the encoder, which ranged from 0.27 s to
+  1.04 s across runs. It's kept as a check only.
+- **`encoder_lag_s`**: the median of `live_s - reported_s`.
+- `live_s` is `null` if OBS didn't signal within 3 s. The logger says so at
+  the time.
+- Runs from `schema_version` 4 have `[t_s, reported_s]` only. `review`
+  corrects them with a timer calibration. See
+  [Review](review.md#calibrating-the-video).
+
+### When it's empty
+
+- `video` is `null` without `--obs`.
+- `error` says why a run has no video, for example OBS not running.
+- `file` is `null` until the recording is stopped, which happens when the
+  next run starts, the game closes or the logger stops.

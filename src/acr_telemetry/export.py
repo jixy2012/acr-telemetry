@@ -185,6 +185,8 @@ class Run:
 # A stale frame sits tens or hundreds of metres from the real start; the car
 # sitting on the line wobbles by millimetres. Only the former is an error.
 _STALE_JUMP_M = 20.0
+# How many opening frames can be stale. One or two have been seen.
+_STALE_FRAMES_MAX = 10
 # How far the car must have travelled to count as launched.
 _LAUNCH_MARGIN_M = 2.0
 # Kept before the launch so the standing start itself is in the data.
@@ -209,9 +211,15 @@ def trim(rows: list[dict]) -> list[dict]:
     distances = [_f(r, "dist_m") for r in rows]
     times = [_f(r, "t_s") for r in rows]
 
+    # The stale frames can come in a run of two or more identical ones, so look
+    # for the last drop from a stale distance to the real one among the first
+    # few frames, not only between frame 0 and frame 1. Checking just that pair
+    # missed a two-frame stale opening, so the trim measured the launch from
+    # the previous run's distance and cut 25 s of driving off the start.
     start = 0
-    while start + 1 < len(rows) and distances[start] > distances[start + 1] + _STALE_JUMP_M:
-        start += 1
+    for i in range(min(len(rows) - 1, _STALE_FRAMES_MAX)):
+        if distances[i] > distances[i + 1] + _STALE_JUMP_M:
+            start = i + 1
 
     base = distances[start]
     launch = next(

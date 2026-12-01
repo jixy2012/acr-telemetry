@@ -51,6 +51,16 @@ def cmd_log(args) -> int:
             port=args.obs_port,
             password=args.obs_password or os.environ.get("ACR_OBS_PASSWORD"),
         )
+    if obs is not None:
+        # Start OBS now, in the background, and reopen it whenever it's closed,
+        # so it is up long before every run and nobody has to remember to open
+        # it. Only a run that starts within seconds of OBS closing waits for
+        # it, and that wait is on the video thread, never here.
+        import threading
+
+        from .obs import keep_obs_up
+
+        threading.Thread(target=keep_obs_up, args=(obs,), name="obs-watch", daemon=True).start()
     rec = Recorder(out_dir=Path(args.out), hz=args.hz, raw=args.raw, obs=obs)
     try:
         rec.run()
@@ -230,6 +240,56 @@ def cmd_export(args) -> int:
         size_mb = ld_path.stat().st_size / 1e6
         print(f"  -> {ld_path}  ({size_mb:.1f} MB, {len(keep)} laps)")
 
+    return 0
+
+
+def cmd_obs_setup(args) -> int:
+    """Configure OBS for the logger and the review page, through its WebSocket server."""
+    from .obs_setup import run
+
+    load_dotenv()
+    settings = ObsSettings(
+        host=args.obs_host,
+        port=args.obs_port,
+        password=args.obs_password or os.environ.get("ACR_OBS_PASSWORD"),
+    )
+    return run(settings, mic=args.mic, test=not args.no_test)
+
+
+def cmd_review(args) -> int:
+    """Open one run's review page: its video beside its data, against another run."""
+    from .review import build, find_run, serve
+
+    runs_dir = Path(args.runs)
+    try:
+        target = find_run(runs_dir, args.run)
+        data = build(target, runs_dir)
+    except (LookupError, ValueError) as exc:
+        print(f"error: {exc}", file=sys.stderr)
+        return 2
+
+    you = next(r for r in data["runs"] if r["is_target"])
+    print(f"{data['stage']} — {data['car']}")
+    print(f"  reviewing {you['label']}  {you['status']}")
+    # The timing check, out loud: the time this computes at the finish beside
+    # the game's own stage time, for every run that has both.
+    for run in data["runs"]:
+        if run["finish_t"] is not None and run["official_t"] is not None:
+            print(
+                f"  {run['label']}  finish {run['finish_t']:7.2f} s  "
+                f"game {run['official_t']:7.2f} s  ({run['timing']})"
+            )
+    if data["finish_at"] is None:
+        print("  finish line unknown (no clean run with a stage clock), so times run from when each car moved")
+    if not data["video"]["available"]:
+        reason = data["video"]["error"] or (
+            f"missing file {data['video']['file']}" if data["video"]["file"] else "recorded without --obs"
+        )
+        print(f"  no video: {reason}")
+    try:
+        serve(data, target, port=args.port, open_browser=not args.no_browser)
+    except KeyboardInterrupt:
+        print("\nstopped.")
     return 0
 
 
@@ -413,6 +473,24 @@ def main() -> int:
     )
     p_log.set_defaults(func=cmd_log)
 
+    p_obs = sub.add_parser(
+        "obs-setup",
+        help="put OBS into the setup `log --obs` and `review` expect: game capture, "
+        "desktop audio, a mic on its own track, a playable format. Safe to rerun",
+    )
+    p_obs.add_argument("--obs-host", default="localhost", help="OBS WebSocket host")
+    p_obs.add_argument("--obs-port", type=int, default=4455, help="OBS WebSocket port")
+    p_obs.add_argument("--obs-password", help="OBS WebSocket password. Defaults to ACR_OBS_PASSWORD")
+    p_obs.add_argument(
+        "--mic", help="use the microphone whose name contains this, e.g. 'Insta360'. "
+        "Without it, the mic OBS already uses is kept",
+    )
+    p_obs.add_argument(
+        "--no-test", action="store_true",
+        help="skip the 4 s test recording that checks both audio tracks reach the file",
+    )
+    p_obs.set_defaults(func=cmd_obs_setup)
+
     p_channels = sub.add_parser(
         "channels",
         help="what is captured, what is exported, and why the rest is not",
@@ -462,6 +540,22 @@ def main() -> int:
         "so samples are resampled onto this grid either way)",
     )
     p_export.set_defaults(func=cmd_export)
+
+    p_review = sub.add_parser(
+        "review", help="review a run in the browser: its video beside its data"
+    )
+    p_review.add_argument(
+        "run",
+        nargs="?",
+        help="the run: a timestamp prefix such as 2026-11-26T20-45, or a path to "
+        "one of its files. Defaults to the newest run with a video",
+    )
+    p_review.add_argument("--runs", default="runs", help="directory of recorded runs")
+    p_review.add_argument("--port", type=int, default=0, help="local port (default: any free one)")
+    p_review.add_argument(
+        "--no-browser", action="store_true", help="print the address instead of opening it"
+    )
+    p_review.set_defaults(func=cmd_review)
 
     args = parser.parse_args()
     if not getattr(args, "func", None):

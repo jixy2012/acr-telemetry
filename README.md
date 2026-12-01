@@ -1,17 +1,19 @@
 # acr-telemetry
 
-Full-rate telemetry capture for **Assetto Corsa Rally**, and a MoTeC i2 export.
+Full-rate telemetry capture for **Assetto Corsa Rally**, a MoTeC i2 export, and a
+review page that puts each run's video beside its data.
 
 The game's shared memory is overwritten ~330 times a second. Every run you drive
 without a logger attached is gone permanently. This records them.
 
-It is deliberately dumb. It captures and it does not analyse. See
+The logger is deliberately dumb. It captures and it does not analyse. See
 [Design rules](#design-rules).
 
 ```bash
 uv run acr-telemetry status   # what is the game publishing right now?
 uv run acr-telemetry log      # record runs until Ctrl+C
 uv run acr-telemetry export   # write MoTeC .ld logs from what you recorded
+uv run acr-telemetry review   # a run's video beside its data, in the browser
 ```
 
 ## Setup
@@ -100,17 +102,39 @@ WebSocket Server Settings**, put its password in a `.env` file in the repo
 ACR_OBS_PASSWORD=...
 ```
 
-then:
+then let it set OBS up, once (game capture, audio, your mic on its own track,
+checked with a test recording):
+
+```bash
+uv run acr-telemetry obs-setup
+```
+
+and log:
 
 ```bash
 uv run acr-telemetry log --obs
 ```
 
-The logger starts the recording when a run starts, pauses it with the game, and
-stops it when the run is saved. The run's `.json` gets the video's path and the
-measured mapping from `t_s` to video time. If OBS is not running, the run is
-captured as usual and the `.json` says why there is no video. See
+You don't need to open OBS. The logger starts it, minimised to the tray, when
+it launches, and reopens it within seconds if it's closed. It then starts the recording when a run starts, pauses it with the
+game, and stops it when the run is saved. The run's `.json` gets the video's
+path and the measured mapping from `t_s` to video time. If OBS can't be started
+or reached, the run is captured as usual and the `.json` says why there is no
+video. See
 [Video](docs/video.md).
+
+## Review a run
+
+```bash
+uv run acr-telemetry review
+```
+
+Opens the newest run with a video in your browser. The video sits beside the
+run's speed, pedals and steering, compared with your fastest other run of the
+stage at the same piece of road. A strip shows where the time went, block by
+block. Picking a loss starts the video just before it, so you hear the call
+and see what you did with it. See [Review](docs/review.md), including the
+one-time step that lines the video up exactly.
 
 ## Export to .ld
 
@@ -145,11 +169,11 @@ Greece New Loutraki — Skoda Fabia RS Rally2
   lap  2  2026-08-15T22-57-49   215.92 s     224 ->   5378 m  clean
           2026-08-15T23-43-35   336.63 s     224 ->   5378 m  limp
           2026-08-18T22-33-03    18.08 s     224 ->    769 m  aborted
-          2026-08-18T22-33-41   197.19 s     758 ->   5379 m  partial
-  lap  3  2026-08-18T22-37-53   209.77 s     224 ->   5378 m  clean
-  (6 excluded, 7 kept)
+  lap  3  2026-08-18T22-33-41   214.96 s     224 ->   5379 m  clean
+  lap  4  2026-08-18T22-37-53   209.77 s     224 ->   5378 m  clean
+  (5 excluded, 8 kept)
   finish at 5,165 m — trimmed the roll-out to the stop control (mean lap 213.1s -> 197.8s)
-  -> ...\Greece-New-Loutraki_Skoda-Fabia-RS-Rally2.ld  (27.7 MB, 7 laps)
+  -> ...\Greece-New-Loutraki_Skoda-Fabia-RS-Rally2.ld  (34.8 MB, 8 laps)
 ```
 
 The `lap N` column is the lap number i2 will show. It is assigned in file order
@@ -247,6 +271,8 @@ cannot re-collect. See [docs/adding-a-channel.md](docs/adding-a-channel.md).
   segments, sample rate, and the quirks of this particular shim.
 - [The raw layer](docs/raw-layer.md). What the `.raw` archive holds and why.
 - [Video](docs/video.md). Recording each run with OBS, and reading the sync.
+- [Review](docs/review.md). The review page, what it measures, and
+  calibrating the video.
 - [MoTeC i2 channels](docs/i2-channels.md). Everything in the `.ld`.
 - [Finding the finish](docs/finish-detection.md) and
   [Circuits](docs/circuits.md). The two derivations the export depends on.
