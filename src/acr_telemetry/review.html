@@ -71,6 +71,10 @@ canvas { width: 100%; display: block; }
 .loss .t { font-weight: 600; font-variant-numeric: tabular-nums; }
 .loss .f { color: var(--muted); }
 h2 { font-size: 15px; margin: 0 0 8px; font-weight: 600; }
+.call { grid-template-columns: 36px 150px minmax(0, 1fr) 24px; }
+.call .x { border: 0; background: none; color: var(--muted); padding: 0; }
+.call .x:hover { color: var(--brake); }
+.call .f b { color: var(--ink); font-weight: 600; }
 </style>
 </head>
 <body>
@@ -108,6 +112,7 @@ h2 { font-size: 15px; margin: 0 0 8px; font-weight: 600; }
         <button data-rate="0.5">0.5×</button>
         <button data-rate="0.25">0.25×</button>
         <button id="loop" title="Loop the selected loss (L)">Loop loss</button>
+        <button id="markcall" title="Mark a pace-note call at this point in the video (N)">Mark call</button>
         <span class="sp"></span>
         <span class="readout" id="readout"></span>
       </div>
@@ -120,6 +125,7 @@ h2 { font-size: 15px; margin: 0 0 8px; font-weight: 600; }
         <div class="keys">
           <div><kbd>Space</kbd> play or pause</div>
           <div><kbd>,</kbd> <kbd>.</kbd> one frame back or forward</div>
+          <div><kbd>N</kbd> mark a pace-note call here</div>
           <div class="needs-ref"><kbd>J</kbd> <kbd>K</kbd> previous or next loss</div>
           <div class="needs-ref"><kbd>L</kbd> loop the selected loss</div>
           <div class="needs-ref"><kbd>R</kbd> replay it from the lead-in</div>
@@ -131,6 +137,12 @@ h2 { font-size: 15px; margin: 0 0 8px; font-weight: 600; }
       <div class="trace-head"><span id="window"></span><span><span style="color:var(--you)">━ this run</span> &nbsp; <span style="color:var(--ref)">━ comparison</span></span></div>
       <canvas id="traces"></canvas>
     </div>
+  </section>
+
+  <section class="panel">
+    <h2>Pace-note calls</h2>
+    <p class="sub" style="margin:0 0 8px">Press <kbd>N</kbd> the moment you hear a call. Each mark shows what your pedals did next, read from the data.</p>
+    <div class="losses" id="calls"></div>
   </section>
 
   <section class="panel">
@@ -435,6 +447,127 @@ function follow() {
   }
 }
 
+// ---- pace-note calls -------------------------------------------------------------
+// The game doesn't expose its notes, so a call is wherever you pressed N while
+// hearing it. Everything said about a call is read from the pedal traces after
+// that moment: no guess about which corner the note was for.
+const CALL_WINDOW_S = 8, BRAKE_ON = 0.3, BRAKE_START = 0.05, LIFT_BY = 0.3;
+const REF_BEFORE_M = 80, REF_AFTER_M = 60;
+const callM = (c) => distAt(c.ts);
+
+// Where a brake application that reaches BRAKE_ON at grid index i began.
+function brakeStart(run, i, floor = 0) {
+  const b = run.grid.brake;
+  while (i > floor && b[i - 1] != null && b[i - 1] > BRAKE_START) i--;
+  return i;
+}
+
+function response(c) {
+  const g = target.grid, i0 = idx(callM(c));
+  const at = (k, i) => g[k][i];
+  if (at("ts", i0) == null) return null;
+  const out = { gas0: at("gas", i0), brake0: at("brake", i0), speed0: at("speed_kmh", i0) };
+  let i = i0;
+  for (; i < g.ts.length && g.ts[i] != null && g.ts[i] - c.ts <= CALL_WINDOW_S; i++) {
+    if (out.lift == null && out.gas0 >= 0.5 && at("gas", i) <= out.gas0 - LIFT_BY)
+      out.lift = { dt: g.ts[i] - c.ts, m: i * D.grid_m };
+    if (out.brake == null && out.brake0 < BRAKE_ON && at("brake", i) >= BRAKE_ON) {
+      const j = brakeStart(target, i, i0);
+      out.brake = { dt: g.ts[j] - c.ts, m: j * D.grid_m, kmh: at("speed_kmh", j), i: j };
+    }
+    if ((out.lift || out.gas0 < 0.5) && (out.brake || out.brake0 >= BRAKE_ON)) break;
+  }
+  if (out.brake0 >= BRAKE_ON) {
+    const j = brakeStart(target, i0);
+    out.braking = { dt: g.ts[j] - c.ts, m: j * D.grid_m };
+  }
+  // The comparison's main brake application near where this run braked: the
+  // one that pressed hardest, so a dab after the real braking isn't taken for
+  // it. Measured on 20:34 at 1.16 km: a full stop-press, then a 30% dab 27 m on.
+  const mb = out.brake ? out.brake.m : out.braking ? out.braking.m : null;
+  if (ref && mb != null) {
+    const rb = ref.grid.brake;
+    let best = null, bestPeak = 0;
+    for (let k = idx(mb - REF_BEFORE_M); k <= idx(mb + REF_AFTER_M); k++) {
+      if (k < 1 || rb[k] == null || rb[k - 1] == null) continue;
+      if (rb[k] >= BRAKE_ON && rb[k - 1] < BRAKE_ON) {
+        let peak = 0;
+        for (let q = k; q < rb.length && rb[q] != null && rb[q] > BRAKE_START; q++) peak = Math.max(peak, rb[q]);
+        const s = brakeStart(ref, k) * D.grid_m;
+        if (peak > bestPeak + 0.05 || (Math.abs(peak - bestPeak) <= 0.05 && Math.abs(s - mb) < Math.abs(best - mb))) {
+          best = s; bestPeak = peak;
+        }
+      }
+    }
+    out.refBrakeM = best;
+    out.ownBrakeM = mb;
+  }
+  return out;
+}
+
+function describe(r) {
+  if (!r) return "this run hadn't reached here";
+  const s = (x) => `${x.toFixed(2)} s`;
+  const parts = [];
+  if (r.braking) parts.push(`<b>already braking</b> (${Math.round(r.brake0 * 100)}%, since ${s(-r.braking.dt)} before the call)`);
+  else if (r.brake) parts.push(`brake <b>+${s(r.brake.dt)}</b> at ${Math.round(r.brake.kmh)} km/h`);
+  if (r.gas0 < 0.5) { if (!r.braking) parts.unshift(`already off throttle (${Math.round(r.gas0 * 100)}%)`); }
+  else if (r.lift) parts.unshift(`lift <b>+${s(r.lift.dt)}</b>`);
+  if (!r.braking && !r.brake && !(r.gas0 < 0.5) && !r.lift)
+    return `<b>no lift and no brake</b> for ${CALL_WINDOW_S} s (throttle ${Math.round(r.gas0 * 100)}%, ${Math.round(r.speed0)} km/h at the call)`;
+  if (!r.braking && !r.brake) parts.push(`no brake for ${CALL_WINDOW_S} s`);
+  if (r.refBrakeM != null) {
+    const d = Math.round(r.ownBrakeM - r.refBrakeM);
+    parts.push(d === 0 ? "comparison braked at the same spot"
+      : `comparison braked ${Math.abs(d)} m ${d > 0 ? "earlier" : "later"}`);
+  }
+  return parts.join(" · ");
+}
+
+function renderCalls() {
+  const box = $("calls");
+  if (!D.calls.length) { box.innerHTML = `<div class="sub">No calls marked yet.</div>`; return; }
+  box.innerHTML = D.calls.map((c, n) => {
+    const m = callM(c);
+    return `<div class="loss call" data-call="${n}"><span class="n">#${n + 1}</span>
+      <span>video ${fmtT(c.video_s)}<br><span class="sub">${fmtKm(m)} km · stage ${fmtT(atM(target, "t", m))}</span></span>
+      <span class="f">${describe(response(c))}</span>
+      <button class="x" title="Delete this mark">✕</button></div>`;
+  }).join("");
+  box.querySelectorAll(".call").forEach((el) => {
+    const c = D.calls[+el.dataset.call];
+    el.onclick = () => {
+      const m = callM(c), v = video();
+      windowM = [Math.max(0, m - 100), m + 300];
+      cursorM = m;
+      if (v) { v.currentTime = Math.max(0, c.video_s - 2); v.play(); }
+      draw();
+    };
+    el.querySelector(".x").onclick = (e) => {
+      e.stopPropagation();
+      D.calls = D.calls.filter((x) => x !== c);
+      saveCalls();
+    };
+  });
+}
+
+async function saveCalls() {
+  D.calls.sort((a, b) => a.ts - b.ts);
+  renderCalls(); draw();
+  const res = await fetch("/calls", { method: "POST", headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ calls: D.calls }) }).catch(() => null);
+  if (!res || !res.ok) alert("Saving the calls failed. Is the review server still running?");
+}
+
+function markCall() {
+  const v = video();
+  if (!v) return;
+  const ts = fromVideo(v.currentTime);
+  if (ts == null) return;
+  D.calls.push({ ts: Math.round(ts * 1000) / 1000, video_s: Math.round(v.currentTime * 1000) / 1000 });
+  saveCalls();
+}
+
 // ---- drawing ---------------------------------------------------------------------
 function fit(canvas) {
   const r = canvas.getBoundingClientRect(), dpr = window.devicePixelRatio || 1;
@@ -547,6 +680,24 @@ function drawTraces() {
   for (let m = Math.ceil(m0 / step) * step; m <= m1; m += step) {
     ctx.fillText(fmtKm(m), X(m) - 12, H - 12);
   }
+  // pace-note calls, and where this run's brake went on after each
+  D.calls.forEach((c, n) => {
+    const m = callM(c);
+    if (m < m0 || m > m1) return;
+    ctx.strokeStyle = css("--accent"); ctx.lineWidth = 2;
+    ctx.beginPath(); ctx.moveTo(X(m), 0); ctx.lineTo(X(m), H - 14); ctx.stroke();
+    // labels sit just above the distance ticks, staggered so neighbours don't collide
+    const ly = H - 30 - (n % 2) * 13;
+    ctx.fillStyle = css("--accent");
+    ctx.fillText(`call #${n + 1}`, X(m) + 3, ly);
+    const r = response(c);
+    if (r && r.brake && r.brake.m <= m1) {
+      ctx.strokeStyle = css("--brake"); ctx.lineWidth = 1; ctx.setLineDash([2, 3]);
+      ctx.beginPath(); ctx.moveTo(X(r.brake.m), 0); ctx.lineTo(X(r.brake.m), H - 14); ctx.stroke(); ctx.setLineDash([]);
+      ctx.fillStyle = css("--brake");
+      ctx.fillText(`+${r.brake.dt.toFixed(2)} s`, X(r.brake.m) + 3, ly);
+    }
+  });
   // cursor
   if (cursorM >= m0 && cursorM <= m1) {
     ctx.strokeStyle = css("--ink"); ctx.lineWidth = 1; ctx.setLineDash([4, 3]);
@@ -603,7 +754,7 @@ function draw() {
 function pickRef(id) {
   ref = D.runs.find((r) => r.id === id) || null;
   computeSegments();
-  renderMetrics(); renderStrip(); renderLosses();
+  renderMetrics(); renderStrip(); renderLosses(); renderCalls();
   showComparisonControls(!!ref);
   if (ranked.length) { selected = ranked[0]; const s = segs[selected];
     windowM = [Math.max(0, s.a - CONTEXT_M), s.b + CONTEXT_M]; }
@@ -644,7 +795,8 @@ function setupVideo() {
   }));
   $("loop").onclick = () => { loop = !loop; $("loop").classList.toggle("on", loop); };
   $("calibrate").onclick = calibrate;
-  if (!D.video.available) $("calibrate").style.display = "none";
+  $("markcall").onclick = markCall;
+  if (!D.video.available) { $("calibrate").style.display = "none"; $("markcall").style.display = "none"; }
   renderSync();
 }
 
@@ -660,6 +812,7 @@ function setupInput() {
     if (e.key === " ") { e.preventDefault(); if (v) v.paused ? v.play() : v.pause(); }
     else if (e.key === "," && v) { v.pause(); v.currentTime = Math.max(0, v.currentTime - FRAME_S); }
     else if (e.key === "." && v) { v.pause(); v.currentTime += FRAME_S; }
+    else if (e.key === "n" || e.key === "N") markCall();
     else if (e.key === "j" || e.key === "J") stepLoss(-1);
     else if (e.key === "k" || e.key === "K") stepLoss(1);
     else if ((e.key === "l" || e.key === "L") && ref) $("loop").click();
@@ -681,6 +834,7 @@ setInterval(alive, 5000);
 
 fetch("/data.json").then((r) => r.json()).then((data) => {
   D = data;
+  D.calls = D.calls || [];
   target = D.runs.find((r) => r.is_target);
   document.title = `Review · ${D.stage}`;
   renderHeader();

@@ -33,6 +33,39 @@ top switches it. When the run you're reviewing is your fastest, it's compared
 with your next best, so the "losses" are the places the slower run was
 quicker.
 
+## Marking pace-note calls
+
+The game doesn't expose its pace notes, so the page can't know when a call
+came. You tell it: press `N` (or **Mark call**) the moment you hear one. The
+mark is saved in `runs/<run>.review.json` and drawn on the traces as a blue
+line. A dotted red line shows where your brake went on after it.
+
+For each mark the list shows, read from the pedal traces after that moment:
+
+- **lift**: when the throttle first dropped 30 points below where it was at
+  the call.
+- **brake**: when the brake application that reached 30% began, and the speed
+  there.
+- **already braking** or **already off throttle**, if you were before the call
+  came.
+- **no lift and no brake for 8 s**: the call that changed nothing.
+- **comparison braked N m earlier or later**: the comparison run's hardest
+  brake application within 80 m before and 60 m after yours. Picking the
+  hardest one matters. On 20:34, at 1.16 km, a full press is followed by a 30%
+  dab 27 m later, and the dab isn't the braking point.
+
+Distances on the page run from the start line, not the game's own `dist_m`.
+On Loutraki – Aghii Theodori the line is at 224 m, so 0.96 km on the page is
+1,188 m in the CSV.
+
+Example from 18:43, with marks at three video times:
+
+```
+video 0:43.00  0.92 km  lift +1.33 s · brake +1.33 s at 117 km/h · comparison braked 28 m earlier
+video 0:45.00  0.98 km  already braking (73%, since 0.67 s before the call)
+video 0:50.50  1.07 km  lift +2.72 s · brake +2.72 s at 103 km/h · comparison braked 4 m later
+```
+
 ## What the page measures
 
 Everything is on one shared axis: metres from the start line. Two runs are
@@ -82,6 +115,7 @@ within 11 ms.
 | --- | --- |
 | `Space` | play or pause |
 | `,` `.` | one frame back or forward |
+| `N` | mark a pace-note call at this point in the video |
 | `J` `K` | previous or next loss |
 | `L` | loop the selected loss |
 | `R` | replay it from the lead-in |

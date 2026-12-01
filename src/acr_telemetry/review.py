@@ -313,6 +313,30 @@ def save_lag(target_csv: Path, lag_s: float, hud_s: float, video_s: float) -> No
     path.write_text(json.dumps(data, indent=2))
 
 
+def load_calls(target_csv: Path) -> list[dict]:
+    """The pace-note calls marked on this run from the page, oldest first.
+
+    Each is ``{"ts": drive-clock seconds, "video_s": where the video was}``.
+    The game doesn't expose its pace notes, so the only record of when a call
+    came is the person pressing a key as they hear it on the video.
+    """
+    path = sidecar(target_csv)
+    if not path.exists():
+        return []
+    return json.loads(path.read_text()).get("calls") or []
+
+
+def save_calls(target_csv: Path, calls: list[dict]) -> None:
+    """Replace the marked calls, keeping whatever else the sidecar holds."""
+    path = sidecar(target_csv)
+    data = json.loads(path.read_text()) if path.exists() else {}
+    data["calls"] = sorted(
+        ({"ts": round(float(c["ts"]), 3), "video_s": round(float(c["video_s"]), 3)} for c in calls),
+        key=lambda c: c["ts"],
+    )
+    path.write_text(json.dumps(data, indent=2))
+
+
 def build(target_csv: Path, runs_dir: Path) -> dict:
     """Everything the page needs, as one JSON-able dict."""
     chosen, candidates, start_m, finish_m = load_stage(target_csv, runs_dir)
@@ -354,6 +378,7 @@ def build(target_csv: Path, runs_dir: Path) -> dict:
             **video_lag(target_csv, runs_dir),
         },
         "runs": runs,
+        "calls": load_calls(target_csv),
     }
 
 
@@ -401,6 +426,7 @@ def serve(data: dict, target_csv: Path, port: int = 0, open_browser: bool = True
                     # Read the lag fresh, so a calibration saved from the page
                     # survives a reload.
                     data["video"].update(video_lag(target_csv, target_csv.parent))
+                    data["calls"] = load_calls(target_csv)
                     body = json.dumps(data, separators=(",", ":")).encode()
                     self._send(200, "application/json", body)
                 elif route == "/video" and video is not None:
@@ -411,6 +437,9 @@ def serve(data: dict, target_csv: Path, port: int = 0, open_browser: bool = True
                 pass  # a seek abandons the previous request mid-stream
 
         def do_POST(self) -> None:
+            if self.path == "/calls":
+                self._calls()
+                return
             if self.path != "/calibration":
                 self._send(404, "text/plain", b"not found")
                 return
@@ -422,6 +451,16 @@ def serve(data: dict, target_csv: Path, port: int = 0, open_browser: bool = True
                 self._send(400, "text/plain", b"bad calibration")
                 return
             save_lag(target_csv, lag, hud, at)
+            self._send(200, "application/json", b'{"ok":true}')
+
+        def _calls(self) -> None:
+            length = int(self.headers.get("Content-Length") or 0)
+            try:
+                calls = json.loads(self.rfile.read(length))["calls"]
+                save_calls(target_csv, calls)
+            except (ValueError, KeyError, TypeError):
+                self._send(400, "text/plain", b"bad calls")
+                return
             self._send(200, "application/json", b'{"ok":true}')
 
         def _video(self) -> None:
