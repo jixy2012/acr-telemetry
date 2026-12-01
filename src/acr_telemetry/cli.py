@@ -243,6 +243,19 @@ def cmd_export(args) -> int:
     return 0
 
 
+def cmd_obs_setup(args) -> int:
+    """Configure OBS for the logger and the review page, through its WebSocket server."""
+    from .obs_setup import run
+
+    load_dotenv()
+    settings = ObsSettings(
+        host=args.obs_host,
+        port=args.obs_port,
+        password=args.obs_password or os.environ.get("ACR_OBS_PASSWORD"),
+    )
+    return run(settings, mic=args.mic, test=not args.no_test)
+
+
 def cmd_review(args) -> int:
     """Open one run's review page: its video beside its data, against another run."""
     from .review import build, find_run, serve
@@ -459,6 +472,24 @@ def main() -> int:
         "out of shortcuts and shell history",
     )
     p_log.set_defaults(func=cmd_log)
+
+    p_obs = sub.add_parser(
+        "obs-setup",
+        help="put OBS into the setup `log --obs` and `review` expect: game capture, "
+        "desktop audio, a mic on its own track, a playable format. Safe to rerun",
+    )
+    p_obs.add_argument("--obs-host", default="localhost", help="OBS WebSocket host")
+    p_obs.add_argument("--obs-port", type=int, default=4455, help="OBS WebSocket port")
+    p_obs.add_argument("--obs-password", help="OBS WebSocket password. Defaults to ACR_OBS_PASSWORD")
+    p_obs.add_argument(
+        "--mic", help="use the microphone whose name contains this, e.g. 'Insta360'. "
+        "Without it, the mic OBS already uses is kept",
+    )
+    p_obs.add_argument(
+        "--no-test", action="store_true",
+        help="skip the 4 s test recording that checks both audio tracks reach the file",
+    )
+    p_obs.set_defaults(func=cmd_obs_setup)
 
     p_channels = sub.add_parser(
         "channels",

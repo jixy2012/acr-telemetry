@@ -7,22 +7,56 @@ co-driver's call on the audio, is what tells you *why*.
 
 ## Setting up OBS
 
+Three steps by hand, then one command does the rest.
+
 1. Install [OBS Studio](https://obsproject.com/) 28 or later. obs-websocket is
    built in.
-2. **Tools → WebSocket Server Settings**: tick *Enable WebSocket server*. Leave
-   the port at 4455. *Show Connect Info* gives the password.
-3. Add a *Game Capture* source for ACR, and make sure *Desktop Audio* is
-   captured, since that is where the pace notes are. A mic track is worth having
-   too, so you can talk through a section while it happens.
-4. Pick where recordings go under **Settings → Output → Recording Path**. The
-   `.json` stores the absolute path OBS reports.
+2. In OBS, **Tools → WebSocket Server Settings**: tick *Enable WebSocket
+   server* and leave the port at 4455. *Show Connect Info* gives the password.
+3. Put the password in a `.env` file in the repo folder. It is gitignored, so
+   it stays on this machine:
 
-Put the password in a `.env` file in the repo folder. It is gitignored, so it
-stays on this machine:
+   ```
+   ACR_OBS_PASSWORD=...
+   ```
 
-```
-ACR_OBS_PASSWORD=...
-```
+4. From the repo folder:
+
+   ```bash
+   uv run acr-telemetry obs-setup
+   ```
+
+   Add `--mic Insta360`, or any part of a microphone's name, to pick which mic
+   it records. Without it, the mic OBS already uses is kept, and the command
+   lists the others.
+
+`obs-setup` starts OBS if it isn't running, checks each part of the setup,
+fixes only what differs, and prints `ok`, `changed` or `check` for each. It's
+safe to run again at any time, for example after changing OBS settings by hand.
+
+| It makes sure of | Why |
+| --- | --- |
+| a Game Capture source | the picture is the game |
+| Desktop Audio | the co-driver's calls are there |
+| a mic, with RNNoise noise suppression | so you can talk through the notes |
+| audio track 1: game and mic mixed | the review page plays only the first audio track |
+| audio track 2: mic alone | so whether you spoke after a call can be measured later |
+| recording writes tracks 1 and 2 | |
+| an H.264 encoder and an MP4 or MKV file | so the browser can play it in `review`. It warns rather than changing these |
+
+It ends with a 4 s test recording and reads the file back. It passes only if the
+file has a video track and two audio tracks, and then it deletes the file.
+`--no-test` skips this. On this machine, with OBS 33.0.3, the setup changed the
+track routing and the recorded tracks, and the test file came back with
+`vide, soun, soun`.
+
+New sources go into the current scene. Game Capture keeps OBS's default of
+capturing any full-screen application, which is how ACR runs. Recordings go
+wherever OBS's recording path points, shown in the output. The `.json` stores
+the absolute path OBS reports.
+
+What it can't do is turn the WebSocket server on, since that's how it talks to
+OBS in the first place.
 
 Then run the logger from the repo folder:
 

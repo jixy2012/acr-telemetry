@@ -102,7 +102,14 @@ WebSocket Server Settings**, put its password in a `.env` file in the repo
 ACR_OBS_PASSWORD=...
 ```
 
-then:
+then let it set OBS up, once (game capture, audio, your mic on its own track,
+checked with a test recording):
+
+```bash
+uv run acr-telemetry obs-setup
+```
+
+and log:
 
 ```bash
 uv run acr-telemetry log --obs
